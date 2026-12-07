@@ -1,0 +1,158 @@
+# Agent Cockpit – Architektur und Schnittstellen
+
+Dieses Dokument ist der Vertrag zwischen den Modulen. Code und Bezeichner auf Englisch, keine Kommentare im Code.
+
+## Verzeichnisse
+
+```
+shared/protocol.ts            Typen für SSE-Protokoll (Server und Browser)
+server/src/config.ts          Konfiguration aus Umgebungsvariablen
+server/src/transcript-adapter.ts  ALLE Format-Annahmen (Pfade, JSONL, meta.json, journal, Hook-Payload)
+server/src/line-tail.ts       Liest neue vollständige Zeilen ab Dateiposition (Buffer, UTF-8-sicher)
+server/src/store.ts           Zustand im Speicher, Statusmodell, Änderungs-Benachrichtigung
+server/src/status.ts          Reine Statusfunktion
+server/src/scanner.ts         Pollt /data/projects, entdeckt Dateien, füttert Store
+server/src/hook-handler.ts    POST /hook, validiert, beschleunigt
+server/src/stream.ts          SSE-Clients, Batching (max. 10 Batches/s)
+server/src/security.ts        Host/Origin-Prüfung, Sicherheits-Header, CSP
+server/src/static.ts          Ausliefern von dist/web aus dem Speicher
+server/src/debug.ts           Zähler für /api/debug (keine Inhalte)
+server/src/log.ts             Logger: nur IDs, Zahlen, Fehlerklassen
+server/src/app.ts             buildApp(config) -> Fastify-Instanz (für Tests)
+server/src/main.ts            Startpunkt
+web/                          React + Vite Oberfläche
+simulator/run.mjs             Simulator ohne Abhängigkeiten
+hooks/install-hooks.mjs       Installer ohne Abhängigkeiten
+packaging/lib.mjs             Reine Hilfsfunktionen für Mac- und Windows-Pakete (getestet)
+packaging/launcher.sh         Mac: startet und stoppt den Server (vom Swift-Fenster aufgerufen)
+packaging/mac-app/main.swift  Mac: natives Fenster mit WKWebView
+packaging/win-entry.mjs       Windows: Startpunkt der .exe (Assets entpacken, Server starten, Browser öffnen)
+scripts/package-mac.mjs       npm run package:mac
+scripts/package-win.mjs       npm run package:win (rolldown-Bundle + Node-SEA auf offizieller node.exe)
+tests/                        vitest (unit, integration, installer, security), Playwright (ui)
+```
+
+Imports im Server mit `.js`-Endung (NodeNext). `shared/protocol.ts` wird von Server (`../../shared/protocol.js`) und Web importiert.
+
+## Konfiguration (Umgebungsvariablen)
+
+| Variable | Standard | Bedeutung |
+| --- | --- | --- |
+| `COCKPIT_DATA_DIR` | `/data/projects` | Wurzel wie `~/.claude/projects` |
+| `COCKPIT_SOURCE_LABEL` | Wert von `COCKPIT_DATA_DIR` | Pfad, der in Fehlermeldungen der Oberfläche steht (Host-Pfad) |
+| `COCKPIT_LISTEN_HOST` | `127.0.0.1` | Bind-Adresse im Prozess (im Container `0.0.0.0`, Veröffentlichung nur an Loopback im Compose-File) |
+| `COCKPIT_LISTEN_PORT` | `4790` | Port im Prozess |
+| `COCKPIT_PORT` | `4790` | Öffentlicher Port auf dem Host (für Host-/Origin-Prüfung) |
+| `COCKPIT_POLL_MS` | `1000` | Scan-Intervall |
+| `COCKPIT_RUNNING_MS` | `15000` | Stille, ab der `running` zu `waiting` wird (ohne offenen Tool-Aufruf) |
+| `COCKPIT_PENDING_TOOL_MS` | `300000` | Wie lange ein offener Tool-Aufruf als `running` zählt |
+| `COCKPIT_UNKNOWN_MS` | `1800000` | Stille, ab der ein nicht beendeter Agent `unknown` wird |
+| `COCKPIT_HISTORY_HOURS` | `24` | Nur Sessions, deren Dateien jünger sind, werden geladen |
+| `COCKPIT_INITIAL_TAIL_BYTES` | `2097152` | Beim ersten Lesen großer Dateien nur das Ende lesen |
+| `COCKPIT_MAX_LINES_AGENT` | `120` | Gehaltene Stream-Zeilen pro Agent |
+| `COCKPIT_MAX_LINES_MASTER` | `400` | Gehaltene Stream-Zeilen Master |
+| `COCKPIT_MAX_LINE_CHARS` | `600` | Kürzung je Stream-Zeile (Tool-Aufrufe, Ergebnisse, Fehler) |
+| `COCKPIT_MAX_TEXT_CHARS` | `6000` | Kürzung für Fließtext und Eingaben (Antworten sollen vollständig lesbar sein) |
+| `COCKPIT_STATIC_DIR` | `dist/web` | Gebaute Oberfläche |
+| `COCKPIT_DEV_ORIGINS` | leer | Zusätzliche erlaubte Origins (nur Entwicklung, z. B. Vite) |
+
+## Pfadkonventionen (gemessen bzw. beobachtet, im Adapter gekapselt)
+
+Relativ zu `COCKPIT_DATA_DIR`:
+
+| Pfad | Bedeutung |
+| --- | --- |
+| `<projectDir>/<sessionId>.jsonl` | Master-Transcript |
+| `<projectDir>/<sessionId>/subagents/agent-<agentId>.jsonl` | Subagent-Transcript |
+| `<projectDir>/<sessionId>/subagents/agent-<agentId>.meta.json` | Subagent-Metadaten |
+| `<projectDir>/<sessionId>/subagents/workflows/<workflowId>/agent-<agentId>.jsonl` | Workflow-Agent-Transcript (beobachtet: `workflowId` wie `wf_<hex>-<hex>`) |
+| `<projectDir>/<sessionId>/subagents/workflows/<workflowId>/agent-<agentId>.meta.json` | Workflow-Agent-Metadaten |
+| `<projectDir>/<sessionId>/subagents/workflows/<workflowId>/journal.jsonl` | Workflow-Journal |
+
+`agentId` darf beliebige Zeichen `[A-Za-z0-9_-]` enthalten (beobachtet: Hex, aber auch Namen mit Bindestrichen). Die Agent-Suche unter `subagents/` ist rekursiv (maximale Tiefe 4). `sessionId` ist eine UUID oder `[A-Za-z0-9_-]{1,128}`. `projectDir` ist der kodierte Projektpfad (z. B. `-Users-x-proj`); der Anzeigename kommt aus `cwd` der Transcript-Zeilen (Basisname), sonst aus dem letzten Segment des kodierten Namens.
+
+Session-Schlüssel: `sessionKey = projectDir + "/" + sessionId`. Agent-ID im Modell: `agentId` (ohne `agent-`-Präfix). Master-ID: `"master"`. Hintergrund-Tasks liegen in derselben Agent-Liste mit ID `task:<taskId>`, `kind: "task"`, `parentId` (`master` oder Agent-ID, der sie startete), `command` (gekürzt) und `description`; Titel = `description ?? command`. Status `running` bis zur Notification, dann `done`/`failed`; ohne Notification wird ein laufender Task `unknown`, sobald weder Master noch der startende Agent seit `COCKPIT_UNKNOWN_MS` Aktivität zeigen (Zeitstempel der Zeilen, nach einem Neustart also auch alte Tasks) oder nach dem `SessionEnd`-Hook; neue Aktivität macht ihn wieder `running` (Claude Code schreibt bei beendeter Sitzung keine Notification, der Task-Ausgang ist dann unbekannt); `startedAt` = Zeit des `tool_use`, `endedAt` = Zeit der Notification. Tasks haben keinen eigenen Stream (höchstens eine System-Zeile mit der Summary), zählen nicht in `agentCount`/`counts` und sind pro Session auf 200 begrenzt (zuerst älteste beendete, dann älteste laufende fliegen raus). `/api/debug` liefert `backgroundTasks` als Zähler pro Status. `AgentMeta.kind` ist `"agent"` oder `"task"`.
+
+## JSONL-Format (Annahme, nicht dokumentiert)
+
+Jede Zeile ist ein JSON-Objekt. Relevante Felder:
+
+```json
+{"type":"user","uuid":"u1","parentUuid":null,"sessionId":"S","timestamp":"2026-11-30T10:00:00.000Z","cwd":"/work/alpha","version":"2.1.332","isSidechain":false,"message":{"role":"user","content":"Text des Prompts"}}
+{"type":"assistant","uuid":"a1","parentUuid":"u1","sessionId":"S","timestamp":"...","cwd":"/work/alpha","isSidechain":false,"message":{"id":"msg_1","role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"Ich lese die Dateien."},{"type":"tool_use","id":"toolu_1","name":"Read","input":{"file_path":"/work/alpha/src/app.ts"}}],"stop_reason":null}}
+{"type":"user","uuid":"u2","parentUuid":"a1","sessionId":"S","timestamp":"...","isSidechain":false,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"...","is_error":false}]}}
+```
+
+- `message.content` ist String oder Array von Blöcken: `text`, `thinking` (wird nicht angezeigt, nur gezählt), `tool_use` (`id`, `name`, `input`), `tool_result` (`tool_use_id`, `content` als String oder Array von `{type:"text",text}`, `is_error`).
+- Subagent-Zeilen haben zusätzlich `"isSidechain":true` und `"agentId":"<agentId>"`.
+- Andere `type`-Werte (`system`, `summary`, `attachment`, `file-history-snapshot`, `queue-operation`, …) sind bekannt-ignoriert, nicht „kaputt“.
+- Spawn eines Subagents im Master: `tool_use` mit `name` `Agent` oder `Task`, `input.description`, `input.subagent_type`. Die `meta.json` des Agents trägt `toolUseId` = diese `id`.
+- Ende eines Subagents im Master (synchron): `tool_result` mit `tool_use_id` = `toolUseId` aus meta.json. Ausnahme: Ist der Ergebnistext eine Startbestätigung eines Hintergrund-Agents, ist das KEIN Ende. Startbestätigung = Text beginnt (nach Leerraum) mit `Async agent launched`, oder der Spawn hatte `input.run_in_background: true` und die ersten 500 Zeichen enthalten `working in the background`. Steht die Phrase nur irgendwo in einer Abschlussantwort, beendet das Ergebnis den Agent.
+- Ende eines Hintergrund-Agents im Master: User-Nachricht (String-Content oder Text-Block), die `<task-notification>` enthält, mit `<task-id>AGENTID</task-id>` und `<status>completed|failed|killed|error|cancelled</status>`. `completed` = done, die anderen = failed.
+- Hintergrund-Task (kein Agent): `tool_use` mit `input.run_in_background: true` (Bash typisch, `input.command`, `input.description`) oder `name` `Monitor` bzw. `Workflow`; `Agent`/`Task` sind ausgenommen (das sind Agents, nicht doppelt zählen). Die Task-ID steht im `tool_result` zu dieser `tool_use_id`: Text `... running in background with ID: <id>. Output is being written to: ...` (Regex `with ID:? <id>`) oder `task id: <id>` (Monitor/Workflow, ohne Groß-/Kleinschreibung), gesucht nur in den ersten 300 Zeichen des Ergebnisses. Ein synchrones `Workflow`-Ergebnis ohne ID (z. B. `Workflow finished: …`) erzeugt daher keinen Task. Ohne erkennbare ID oder bei `is_error` entsteht kein Task. Die Output-Datei wird nie gelesen.
+- Ende eines Tasks: dieselbe `<task-notification>` wie bei Hintergrund-Agents mit `<task-id>ID</task-id>`; zusätzlich optional `<summary>` (einzeilig, max. 200 Zeichen) und `<exit-code>N</exit-code>` (oder `exit code N` in der Summary). `failed|killed|error|cancelled` oder Exit-Code ungleich 0 = failed, sonst done. Trifft die Notification vor der ID-Bestätigung ein, wird sie gemerkt (gedeckelt) und beim Anlegen des Tasks angewendet.
+- `SubagentHandback`: `tool_use` mit `name` `SubagentHandback` im Agent-Transcript = Ende dieses Agents (done).
+
+## meta.json (gemessen: Schlüssel)
+
+`agentType` (str), `description` (str), `model` (str, optional), `toolUseId` (str, optional), `spawnDepth` (int), `workflowPhase` (str, optional), `name` (str, optional), `finished` (optional; bool oder Zahl/String-Zeitstempel; Wahrheitswert = beendet). Weitere Schlüssel werden ignoriert. Hinweis: In der beobachteten Version fehlt `finished` meist; Fertig-Signale kommen dann aus Journal, Master-Transcript oder Hooks.
+
+## journal.jsonl (gemessen: Schlüssel)
+
+Zeilen `{type, agentId, key, label, phase}` (Start/Planung) und `{type, agentId, key, result}` (Ergebnis). Regel: Zeile mit `agentId` und Schlüssel `result` = Agent beendet (`journal-result`, done; failed nur wenn `result` ein Objekt mit `error`/`isError: true` ist). `label` dient als Titel-Fallback, `phase` als `workflowPhase`. Zeilen ohne `agentId` werden ignoriert.
+
+## Hook-Payload (laut offizieller Doku)
+
+Gemeinsam: `session_id`, `transcript_path`, `cwd`, `hook_event_name`, optional `agent_id`, `agent_type`. `PreToolUse`/`PostToolUse`: `tool_name`, `tool_input`, `tool_use_id`, `tool_response`. `SubagentStop`: `agent_transcript_path`, `last_assistant_message`. `SessionEnd`: `reason`. `Notification`: `message`, `notification_type`. `agent_id` kann mit oder ohne Präfix `agent-` kommen und wird normalisiert. `transcript_path` ist ein Host-Pfad; die letzten zwei Segmente (`<projectDir>/<sessionId>.jsonl`) ergeben den Session-Schlüssel.
+
+Wirkung:
+- jedes Event: sofortiger Scan der betroffenen Session (entprellt 50 ms)
+- `PreToolUse`: Aktivität jetzt, `currentAction` aus `tool_name` + `tool_input`, offener Tool-Aufruf
+- `PostToolUse`: Aktivität jetzt, Tool-Aufruf geschlossen
+- `SubagentStart` mit nicht-leerem `agent_type`: Agent anlegen (vorläufig)
+- `SubagentStop`: nur für bekannte Agents (Start gesehen oder Datei vorhanden): beendet. Sonst als Hilfsagent gezählt und ignoriert
+- `Stop`: Master-Zug beendet (Master `done`, bis neue Zeilen kommen)
+- `SessionEnd`: Master `done`
+- Antwort immer `200` mit LEEREM Body (ein Body mit Text gilt bei Claude Code als Fehler)
+
+## Statusmodell (`server/src/status.ts`)
+
+Eingaben: `finished` (mit `failed`), `hasLines`, `lastActivityAt`, `pendingTools` (Anzahl offener Tool-Aufrufe), `now`, Schwellwerte.
+
+1. beendet: `failed ? "failed" : "done"`
+2. keine Zeilen und keine Hook-Aktivität: `"queued"`, außer bekannt seit mehr als `unknownMs` -> `"unknown"`
+3. `age = now - lastActivityAt`: `age < runningMs` -> `"running"`; `pendingTools > 0 && age < pendingToolMs` -> `"running"`; `age < unknownMs` -> `"waiting"`; sonst `"unknown"`
+
+Nie wird `done` geraten. Master: `finished` wird durch neue Zeilen vom Typ `user` (neuer Prompt) zurückgesetzt. Agents (Fertig-Grund Handback, Task-Notification, Master-`tool_result`, `SubagentStop`, `meta.finished`; nicht Journal-Ergebnis) werden wieder aktiv, sobald im eigenen Transcript eine Zeile mehr als 2 s nach `endedAt` steht, die eine zugestellte Nachricht oder neue Arbeit zeigt: jede `assistant`-Zeile (auch nur Thinking), jede `user`-Zeile außer reinen `tool_result`- oder `<task-notification>`-Zeilen (auch `isMeta`), und `attachment`-Zeilen mit `attachment.type` `queued_command`. Ein Fertig-Signal mit Zeitstempel vor dem Wiederaufnahme-Zeitpunkt wird ignoriert (erneut gelesene alte Notification). Ein späteres Fertig-Signal (Notification, Master-`tool_result`, Handback) mit Zeitstempel mehr als 2 s nach `endedAt` beendet einen Agent neu (Status, `failed`, `endedAt`), wenn sein Transcript Zeilen nach dem alten Ende hat.
+
+## Server-Endpunkte
+
+| Methode | Pfad | Antwort |
+| --- | --- | --- |
+| GET | `/` und Assets | Oberfläche aus `dist/web` |
+| GET | `/api/health` | `{ok:true}` |
+| GET | `/api/sessions` | `SessionsEvent` |
+| GET | `/api/session/:projectDir/:sessionId` | `SessionDetail` oder 404 |
+| GET | `/api/stream?session=<sessionKey>` | SSE |
+| GET | `/api/debug` | Zähler ohne Inhalte |
+| POST | `/hook?src=cockpit` | immer 200, leerer Body |
+
+### SSE
+
+Ereignisse (`event:` Name, `data:` JSON, `id:` fortlaufende Nummer pro Verbindung):
+
+1. `hello` (`HelloEvent`)
+2. `sessions` (`SessionsEvent`) sofort und danach bei Änderung, höchstens 1/s
+3. `snapshot` (`SnapshotEvent`) für die gewählte Session; ohne `session`-Parameter die neueste aktive (sonst neueste)
+4. `batch` (`BatchEvent`) gesammelte Änderungen der gewählten Session, höchstens alle 100 ms
+5. Kommentar `: ping` alle 15 s
+
+Sessionwechsel im Browser = neue EventSource-Verbindung mit anderem Parameter. Wird die gewählte Session neu angelegt, kommt ein neuer `snapshot`.
+
+## Sicherheit
+
+- `Host` muss `127.0.0.1:<port>` oder `localhost:<port>` sein, `<port>` aus `COCKPIT_PORT` oder `COCKPIT_LISTEN_PORT`. Sonst 403 (leerer Body).
+- `/api/stream` und `/hook`: vorhandener `Origin` muss `http://127.0.0.1:<port>` oder `http://localhost:<port>` (oder `COCKPIT_DEV_ORIGINS`) sein, sonst 403. Kein `Access-Control-Allow-Origin`.
+- Header auf allen Antworten: `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Resource-Policy: same-origin`.
+- `/hook`: Body-Limit 1 MB, jeder Fehler -> 200 leer.
+- Logs: nur Ereignisnamen, Zahlen, Fehlerklassen. Nie Pfade, Prompts, Texte.

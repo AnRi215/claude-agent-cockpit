@@ -1,0 +1,14 @@
+node_modules
+dist
+.git
+.env
+sim-data
+sim-data-*
+data
+tmp
+test-results
+playwright-report
+.playwright-browsers
+docs/screenshots
+*.log
+privat

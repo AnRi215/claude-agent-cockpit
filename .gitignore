@@ -1,0 +1,15 @@
+node_modules/
+dist/
+.env
+*.log
+logs/
+data/
+sim-data/
+sim-data-*/
+test-results/
+playwright-report/
+.playwright-browsers/
+.DS_Store
+*.cockpit-backup-*
+tmp/
+privat/

@@ -1,0 +1,35 @@
+name: agent-cockpit
+
+services:
+  cockpit:
+    build:
+      context: .
+    image: agent-cockpit:local
+    container_name: agent-cockpit
+    init: true
+    ports:
+      - "127.0.0.1:${COCKPIT_PORT:-4790}:4790"
+    environment:
+      COCKPIT_PORT: "${COCKPIT_PORT:-4790}"
+      COCKPIT_SOURCE_LABEL: "${COCKPIT_PROJECTS_DIR:-~/.claude/projects}"
+      COCKPIT_POLL_MS: "${COCKPIT_POLL_MS:-1000}"
+      COCKPIT_HISTORY_HOURS: "${COCKPIT_HISTORY_HOURS:-24}"
+      COCKPIT_AUTOSTART: "${COCKPIT_AUTOSTART:-}"
+    volumes:
+      - type: bind
+        source: "${COCKPIT_PROJECTS_DIR:-${HOME}/.claude/projects}"
+        target: /data/projects
+        read_only: true
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    user: "1000:1000"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    memswap_limit: 512m
+    cpus: 1.0
+    pids_limit: 128
+    restart: "${COCKPIT_AUTOSTART:+unless-stopped}"

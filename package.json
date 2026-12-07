@@ -1,0 +1,47 @@
+{
+  "name": "agent-cockpit",
+  "version": "1.0.0",
+  "license": "AGPL-3.0-only",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "build": "npm run build:server && npm run build:web",
+    "build:server": "tsc -p tsconfig.server.json",
+    "build:web": "vite build",
+    "dev:web": "vite",
+    "start": "node dist/server/server/src/main.js",
+    "typecheck": "tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.web.json --noEmit",
+    "test": "npm run test:unit && npm run test:ui",
+    "test:unit": "vitest run",
+    "test:ui": "npm run build && PLAYWRIGHT_BROWSERS_PATH=0 playwright test",
+    "test:docker": "node scripts/e2e-docker.mjs",
+    "test:load": "PLAYWRIGHT_BROWSERS_PATH=0 playwright test scale latency",
+    "check:repo": "node scripts/check-no-secrets.mjs",
+    "sim": "node simulator/run.mjs",
+    "screenshots": "npm run build && COCKPIT_UPDATE_SCREENSHOTS=1 PLAYWRIGHT_BROWSERS_PATH=0 playwright test tests/ui/layout.spec.ts tests/ui/team-live.spec.ts tests/ui/live.spec.ts tests/ui/collapse.spec.ts tests/ui/scale.spec.ts tests/ui/drawer.spec.ts",
+    "package:mac": "node scripts/package-mac.mjs",
+    "package:win": "node scripts/package-win.mjs",
+    "test:mac": "vitest run --config vitest.mac.config.ts",
+    "icons": "node scripts/make-icons.mjs"
+  },
+  "dependencies": {
+    "fastify": "5.12.8",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1",
+    "@types/node": "22.20.7",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.0",
+    "resedit": "3.1.1",
+    "rolldown": "1.3.4",
+    "typescript": "7.0.2",
+    "vite": "8.4.0",
+    "vitest": "5.1.2"
+  }
+}

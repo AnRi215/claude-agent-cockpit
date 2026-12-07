@@ -1,0 +1,151 @@
+<div align="center">
+
+<img src="web/public/icon-192.png" alt="Agent Cockpit icon" width="96" height="96">
+
+# Agent Cockpit
+
+**See what your Claude Code agents are doing, live, side by side.**
+
+A local, read-only dashboard: the main session on the left, one live column per subagent next to it, finished agents as index cards along the bottom.
+
+[![Release](https://img.shields.io/github/v/release/AnRi215/claude-agent-cockpit?sort=semver&color=d97757)](https://github.com/AnRi215/claude-agent-cockpit/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/AnRi215/claude-agent-cockpit/total?color=d97757)](https://github.com/AnRi215/claude-agent-cockpit/releases)
+[![Last commit](https://img.shields.io/github/last-commit/AnRi215/claude-agent-cockpit)](https://github.com/AnRi215/claude-agent-cockpit/commits/main)
+[![Issues](https://img.shields.io/github/issues/AnRi215/claude-agent-cockpit)](https://github.com/AnRi215/claude-agent-cockpit/issues)
+[![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue)](LICENSE)
+[![Stars](https://img.shields.io/github/stars/AnRi215/claude-agent-cockpit?style=social)](https://github.com/AnRi215/claude-agent-cockpit/stargazers)
+
+[![Node.js >=22.12](https://img.shields.io/badge/Node.js-%3E%3D22.12-339933?logo=node.js&logoColor=white)](https://nodejs.org)
+[![TypeScript](https://img.shields.io/badge/TypeScript-7-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org)
+[![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)](https://react.dev)
+[![Fastify](https://img.shields.io/badge/Fastify-5-000000?logo=fastify&logoColor=white)](https://fastify.dev)
+[![Docker](https://img.shields.io/badge/Docker-compose-2496ED?logo=docker&logoColor=white)](#docker)
+[![Platforms](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Docker-lightgrey)](#install)
+
+[![Download for macOS](https://img.shields.io/badge/Download-macOS_(Apple_Silicon)-000000?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/AnRi215/claude-agent-cockpit/releases/latest/download/Agent-Cockpit-mac-arm64.dmg)
+[![Download for Windows](https://img.shields.io/badge/Download-Windows_(x64)-0078D4?style=for-the-badge)](https://github.com/AnRi215/claude-agent-cockpit/releases/latest/download/Agent-Cockpit-win-x64.exe)
+[![Run with Docker](https://img.shields.io/badge/Run_with-Docker-2496ED?style=for-the-badge&logo=docker&logoColor=white)](#docker)
+
+English · [Deutsch](docs/README.de.md)
+
+</div>
+
+![Agent Cockpit with a team of six agents](docs/screenshots/team-live-6-tiles-1920x1080.png)
+
+## Why
+
+Claude Code can fan out work to subagents, teams and workflows with dozens of parallel agents. In the editor you only see a summary. Agent Cockpit shows every agent's text stream, tool calls and status as it happens, without a terminal multiplexer and without touching your Claude Code setup.
+
+- **Read-only.** It only reads the transcripts under `~/.claude/projects`. No input field, no control over agents, nothing is sent to Claude Code.
+- **Local only.** Binds to `127.0.0.1`. No database, no cloud, no telemetry, no outgoing connections.
+- **Zero setup per session.** Every new Claude Code session appears automatically. Optional hooks make updates faster.
+- **Scales.** Tested with 150 parallel workflow agents.
+
+## Features
+
+| | |
+| --- | --- |
+| **Live columns** | One full-height column per running agent with status, model, runtime, text stream and tool calls in the familiar `⏺` / `⎿` style. |
+| **Finished agents** | Collapse into index cards along the bottom; click one to open it again. |
+| **Smart ordering** | Active agents drift to the left, calmly: no jumping while you read. |
+| **Pin, minimize, reorder** | Pin columns next to the main session, minimize them to side tabs, drag pinned columns into place. |
+| **Background tasks** | Running and finished shell tasks as separate tabs and cards. |
+| **Many sessions** | Switch between projects and sessions; by default the newest active one is shown. |
+| **Light and dark** | Follows the system, or toggle with `c`. Full-screen mode `f` for a second monitor. |
+| **Keyboard first** | Everything works with the keyboard; press `h` for help. English and German UI. |
+| **Export** | Press `e` to save the current session as text. |
+
+![Workflow with 16 agents](docs/screenshots/workflow16-1920x1080.png)
+
+## Install
+
+Pick one. All three show the dashboard at **http://127.0.0.1:4790**.
+
+### macOS app
+
+Download [`Agent-Cockpit-mac-arm64.dmg`](https://github.com/AnRi215/claude-agent-cockpit/releases/latest/download/Agent-Cockpit-mac-arm64.dmg) (Apple Silicon), open it and drag **Agent Cockpit** into **Applications**. It is a native window app with Node bundled; no Docker or Node needed.
+
+The app is not notarized, so macOS blocks the first launch of a downloaded copy. Either:
+
+- open it once, close the warning, then **System Settings → Privacy & Security → Open Anyway**, or
+- remove the quarantine flag: `xattr -dr com.apple.quarantine "/Applications/Agent Cockpit.app"`
+
+Closing the window stops the server. Logs: `~/Library/Logs/Agent Cockpit/cockpit.log`.
+
+### Windows
+
+Download [`Agent-Cockpit-win-x64.exe`](https://github.com/AnRi215/claude-agent-cockpit/releases/latest/download/Agent-Cockpit-win-x64.exe) and double-click it. No installation, no Node needed.
+
+The exe is not code-signed, so SmartScreen may show *"Windows protected your PC"*: click **More info → Run anyway**.
+
+A console window shows the address and the transcript folder, and your default browser opens the dashboard. Close the window or press `Ctrl+C` to stop. Logs: `%LOCALAPPDATA%\Agent Cockpit\cockpit.log`.
+
+### Docker
+
+```sh
+git clone https://github.com/AnRi215/claude-agent-cockpit.git
+cd claude-agent-cockpit
+docker compose up -d
+```
+
+Stop with `docker compose down`. The container mounts `~/.claude/projects` read-only, runs as non-root with a read-only root file system, all capabilities dropped and memory/CPU limits.
+
+## Configuration
+
+All settings are optional environment variables (for Docker: copy `.env.example` to `.env`).
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `COCKPIT_PORT` | `4790` | Port, always bound to `127.0.0.1` only. |
+| `COCKPIT_HISTORY_HOURS` | `24` | Only sessions written within this window are loaded. |
+| `COCKPIT_POLL_MS` | `1000` | Scan interval in milliseconds. |
+| `COCKPIT_PROJECTS_DIR` | `~/.claude/projects` | Transcript source for Docker (e.g. `./sim-data` for the simulator). |
+| `COCKPIT_DATA_DIR` | `~/.claude/projects` | Transcript source for the macOS and Windows apps. |
+| `COCKPIT_AUTOSTART` | empty | Docker only: `true` restarts the container with Docker. |
+
+## Optional: hooks for faster updates
+
+Without hooks the cockpit polls the transcripts once per second. With Claude Code HTTP hooks, starts, stops and tool calls arrive instantly. The installer needs Node and never changes anything without `--apply`; per-project installation is recommended.
+
+```sh
+node hooks/install-hooks.mjs --target path/to/project/.claude/settings.local.json            # dry run with diff
+node hooks/install-hooks.mjs --target path/to/project/.claude/settings.local.json --apply    # install (with backup)
+node hooks/install-hooks.mjs --target path/to/project/.claude/settings.local.json --uninstall --apply
+```
+
+The hooks post to `http://127.0.0.1:4790/hook` with a 2 s timeout and `onFailure: "continue"`, so Claude Code keeps working normally when the cockpit is not running.
+
+## Security and privacy
+
+- Listens on `127.0.0.1` only; rejects foreign `Host` headers (DNS rebinding) and checks `Origin` on the stream and hook endpoints. No CORS.
+- Strict Content Security Policy without `unsafe-inline`; all transcript text is rendered as plain text.
+- No external fonts, scripts or requests.
+- Logs contain only event names, counters and error classes. `GET /api/debug` returns counters and metadata only and is safe to share.
+
+## Development
+
+```sh
+npm ci
+npm test               # unit, integration, installer, security and Playwright UI tests
+npm run sim -- --scenario workflow16 --target ./sim-data --clean   # synthetic sessions
+npm run package:mac    # macOS app (on a Mac, needs Xcode Command Line Tools)
+npm run package:win    # Windows exe (on macOS or Windows)
+```
+
+Playwright uses a project-local Chromium: `PLAYWRIGHT_BROWSERS_PATH=0 npx playwright install chromium`.
+
+The Windows build is a [Node.js single executable application](https://nodejs.org/api/single-executable-applications.html): the server is bundled into one file, the web UI is embedded as assets, and the official `node.exe` matching your Node version is downloaded from nodejs.org and verified against its SHA-256 checksum.
+
+More: [architecture](docs/ARCHITECTURE.md) · [decision log](DECISIONS.md) · [detailed German guide](docs/README.de.md) (all in German).
+
+## License
+
+Copyright (C) 2026 AnRi215
+
+Agent Cockpit is free software: you can redistribute it and/or modify it under the terms of the [GNU Affero General Public License, version 3](LICENSE) (AGPL-3.0-only). It is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+
+If you run a modified version where others can reach it over a network, the AGPL requires you to offer them its source code. The release binaries bundle third-party software under its own licenses, including the Node.js runtime, Fastify and React (all MIT).
+
+## Disclaimer
+
+Unofficial community project. Not affiliated with, endorsed by or sponsored by Anthropic. Claude and Claude Code are trademarks of Anthropic, PBC. The transcript format it reads is undocumented and may change; all assumptions live in [`server/src/transcript-adapter.ts`](server/src/transcript-adapter.ts).

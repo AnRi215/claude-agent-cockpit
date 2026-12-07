@@ -1,0 +1,40 @@
+.pet-canvas {
+  position: fixed;
+  inset: 0;
+  z-index: 3000;
+  width: 100vw;
+  height: 100vh;
+  pointer-events: none;
+  image-rendering: pixelated;
+  view-transition-name: pet-canvas;
+}
+
+::view-transition-group(pet-canvas) {
+  animation: none;
+}
+
+::view-transition-old(pet-canvas) {
+  display: none;
+}
+
+::view-transition-new(pet-canvas) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+@media print {
+  .pet-canvas {
+    display: none;
+  }
+}
+
+html.pet-grab,
+html.pet-grab * {
+  cursor: grab !important;
+}
+
+html.pet-grabbing,
+html.pet-grabbing * {
+  cursor: grabbing !important;
+  user-select: none !important;
+}

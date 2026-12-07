@@ -1,0 +1,104 @@
+{
+    "theme": "dark",
+    "hooks": {
+        "SubagentStart": [
+            {
+                "matcher": "*",
+                "hooks": [
+                    {
+                        "type": "http",
+                        "url": "http://127.0.0.1:4790/hook?src=cockpit",
+                        "timeout": 2,
+                        "onFailure": "continue"
+                    }
+                ]
+            }
+        ],
+        "SubagentStop": [
+            {
+                "matcher": "*",
+                "hooks": [
+                    {
+                        "type": "http",
+                        "url": "http://127.0.0.1:4790/hook?src=cockpit",
+                        "timeout": 2,
+                        "onFailure": "continue"
+                    }
+                ]
+            }
+        ],
+        "PreToolUse": [
+            {
+                "matcher": "Write",
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "echo foreign-keep"
+                    }
+                ]
+            },
+            {
+                "matcher": "*",
+                "hooks": [
+                    {
+                        "type": "http",
+                        "url": "http://127.0.0.1:4790/hook?src=cockpit",
+                        "timeout": 2,
+                        "onFailure": "continue"
+                    }
+                ]
+            }
+        ],
+        "PostToolUse": [
+            {
+                "matcher": "*",
+                "hooks": [
+                    {
+                        "type": "http",
+                        "url": "http://127.0.0.1:4790/hook?src=cockpit",
+                        "timeout": 2,
+                        "onFailure": "continue"
+                    }
+                ]
+            }
+        ],
+        "Stop": [
+            {
+                "hooks": [
+                    {
+                        "type": "http",
+                        "url": "http://127.0.0.1:4790/hook?src=cockpit",
+                        "timeout": 2,
+                        "onFailure": "continue"
+                    }
+                ]
+            }
+        ],
+        "SessionEnd": [
+            {
+                "matcher": "*",
+                "hooks": [
+                    {
+                        "type": "http",
+                        "url": "http://127.0.0.1:4790/hook?src=cockpit",
+                        "timeout": 2,
+                        "onFailure": "continue"
+                    }
+                ]
+            }
+        ],
+        "Notification": [
+            {
+                "matcher": "*",
+                "hooks": [
+                    {
+                        "type": "http",
+                        "url": "http://127.0.0.1:4790/hook?src=cockpit",
+                        "timeout": 2,
+                        "onFailure": "continue"
+                    }
+                ]
+            }
+        ]
+    }
+}
