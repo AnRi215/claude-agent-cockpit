@@ -130,6 +130,7 @@ npm test               # unit, integration, installer, security and Playwright U
 npm run sim -- --scenario workflow16 --target ./sim-data --clean   # synthetic sessions
 npm run package:mac    # macOS app (on a Mac, needs Xcode Command Line Tools)
 npm run package:win    # Windows exe (on macOS or Windows)
+npm run notices        # dist/THIRD-PARTY-NOTICES.txt for a release
 ```
 
 Playwright uses a project-local Chromium: `PLAYWRIGHT_BROWSERS_PATH=0 npx playwright install chromium`.
@@ -144,7 +145,7 @@ Copyright (C) 2026 AnRi215
 
 Agent Cockpit is free software: you can redistribute it and/or modify it under the terms of the [GNU Affero General Public License, version 3](LICENSE) (AGPL-3.0-only). It is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
 
-If you run a modified version where others can reach it over a network, the AGPL requires you to offer them its source code. The release binaries bundle third-party software under its own licenses, including the Node.js runtime, Fastify and React (all MIT).
+If you run a modified version where others can reach it over a network, the AGPL requires you to offer them its source code. The release binaries bundle third-party software under its own licenses, including the Node.js runtime, Fastify and React (all MIT); the full texts are in `THIRD-PARTY-NOTICES.txt`, attached to every release.
 
 ## Disclaimer
 

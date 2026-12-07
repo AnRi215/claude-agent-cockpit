@@ -24,6 +24,7 @@
     "screenshots": "npm run build && COCKPIT_UPDATE_SCREENSHOTS=1 PLAYWRIGHT_BROWSERS_PATH=0 playwright test tests/ui/layout.spec.ts tests/ui/team-live.spec.ts tests/ui/live.spec.ts tests/ui/collapse.spec.ts tests/ui/scale.spec.ts tests/ui/drawer.spec.ts",
     "package:mac": "node scripts/package-mac.mjs",
     "package:win": "node scripts/package-win.mjs",
+    "notices": "node scripts/third-party-notices.mjs",
     "test:mac": "vitest run --config vitest.mac.config.ts",
     "icons": "node scripts/make-icons.mjs"
   },

@@ -197,6 +197,6 @@ Siehe [ARCHITECTURE.md](ARCHITECTURE.md) (Schnittstellen, Datenformat-Annahmen, 
 
 ## Lizenz
 
-Copyright (C) 2026 AnRi215. Lizenziert unter der [GNU Affero General Public License, Version 3](../LICENSE) (AGPL-3.0-only), ohne jede Gewährleistung. Wer eine geänderte Fassung über ein Netzwerk für andere erreichbar betreibt, muss ihnen den Quellcode anbieten. Die Release-Dateien enthalten Fremdsoftware unter eigenen Lizenzen, u. a. die Node.js-Laufzeit, Fastify und React (jeweils MIT).
+Copyright (C) 2026 AnRi215. Lizenziert unter der [GNU Affero General Public License, Version 3](../LICENSE) (AGPL-3.0-only), ohne jede Gewährleistung. Wer eine geänderte Fassung über ein Netzwerk für andere erreichbar betreibt, muss ihnen den Quellcode anbieten. Die Release-Dateien enthalten Fremdsoftware unter eigenen Lizenzen, u. a. die Node.js-Laufzeit, Fastify und React (jeweils MIT); die vollständigen Texte stehen in `THIRD-PARTY-NOTICES.txt` an jedem Release (erzeugt mit `npm run notices`).
 
 Inoffizielles Community-Projekt, nicht mit Anthropic verbunden. Claude und Claude Code sind Marken von Anthropic, PBC.
