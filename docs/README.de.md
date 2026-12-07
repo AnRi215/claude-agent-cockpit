@@ -94,6 +94,28 @@ Fertige Datei: `Agent-Cockpit-win-x64.exe` unter [Releases](https://github.com/A
 
 Selbst bauen (auf macOS oder Windows, Node 22.12 oder neuer): `npm ci && npm run package:win`. Ergebnis: `dist/win/Agent-Cockpit-win-x64.exe`. Das Skript lädt die zur laufenden Node-Version passende offizielle `node.exe` von nodejs.org, prüft deren SHA-256, setzt Icon und Versionsinfo und bettet Server und Oberfläche als Single Executable Application ein.
 
+## Ausprobieren
+
+Einen **leeren Ordner** in VS Code öffnen, eine neue Claude-Code-Session starten, daneben das Cockpit unter http://127.0.0.1:4790 öffnen und den Prompt unten einfügen. Nach wenigen Sekunden steht links der Master, fünf Agents (drei Haiku, zwei Sonnet) erscheinen als Spalten, rechts ein Hintergrund-Task als TASK-Reiter. Der Lauf dauert etwa zwei Minuten und schreibt nur in einen neuen Ordner `cockpit-demo/`, der danach gelöscht werden kann.
+
+Tipp: Für diese Session Dateiänderungen und Bash erlauben (oder Auto-Modus), sonst wartet jeder Schritt auf eine Freigabe.
+
+```text
+Das ist ein Demo-Lauf für Agent Cockpit. Arbeite ausschließlich in einem neuen Ordner cockpit-demo/ im aktuellen Projekt. Nichts installieren, nichts aus dem Netz laden, keine anderen Dateien anfassen.
+
+1. Starte zuerst einen Shell-Befehl im Hintergrund (run_in_background), der 2 Minuten lang alle 10 Sekunden "tick N" ausgibt und sich dann beendet, z. B. for i in $(seq 1 12); do echo "tick $i"; sleep 10; done (ohne Bash das PowerShell-Gegenstück).
+
+2. Starte direkt danach diese fünf Subagents parallel, alle auf einmal:
+   - Modell haiku, „Dichter“: schreibe drei kurze Gedichte über Leuchttürme nach cockpit-demo/gedichte/, je Gedicht eine Datei.
+   - Modell haiku, „Listen“: schreibe drei Dateien nach cockpit-demo/listen/: 10 Obstsorten, 10 Städte, 10 Farben.
+   - Modell haiku, „Zähler“: schreibe cockpit-demo/zahlen.md mit einer Tabelle der Quadrat- und Kubikzahlen von 1 bis 20, lies sie danach wieder ein und prüfe jede Zeile.
+   - Modell sonnet, „Entwickler“: schreibe ein JavaScript-Modul ohne Abhängigkeiten cockpit-demo/calc.js (addieren, subtrahieren, multiplizieren, dividieren, mit Fehler bei Division durch null) und cockpit-demo/calc.test.js nur mit node:assert, lies beide wieder ein und prüfe sie.
+   - Modell sonnet, „Prüfer“: warte, bis Dateien in cockpit-demo/ auftauchen, lies dann jede vorhandene Datei und schreibe cockpit-demo/PRUEFUNG.md mit einer Anmerkung pro Datei.
+   Jeder Subagent arbeitet in mindestens vier getrennten Schritten, schreibt vor jedem Schritt eine Statuszeile und führt zwischen den Schritten sleep 10 aus, damit jeder etwa 1,5 Minuten läuft.
+
+3. Wenn alle Subagents fertig sind und der Hintergrundbefehl beendet ist, lies seine Ausgabe und antworte mit einer kurzen Tabelle: Agent, Modell, geschriebene Dateien, Dauer.
+```
+
 ## Konfiguration (optional)
 
 `.env.example` nach `.env` kopieren und anpassen:

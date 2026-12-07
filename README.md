@@ -90,6 +90,28 @@ docker compose up -d
 
 Stop with `docker compose down`. The container mounts `~/.claude/projects` read-only, runs as non-root with a read-only root file system, all capabilities dropped and memory/CPU limits.
 
+## Try it
+
+Open an **empty folder** in VS Code, start a new Claude Code session, open the cockpit at http://127.0.0.1:4790 next to it and paste the prompt below. Within seconds the main session appears on the left, five agents (three Haiku, two Sonnet) open as columns, and a background task shows up as a TASK tab on the right. The run takes about two minutes and only writes into a new `cockpit-demo/` folder, which you can delete afterwards.
+
+Tip: allow file edits and Bash for this session (or use auto mode), otherwise every step waits for a permission prompt.
+
+```text
+This is a demo run for Agent Cockpit. Work only inside a new folder cockpit-demo/ in the current project. Do not install anything, do not use the network and do not touch any other files.
+
+1. First start a background shell command (run_in_background) that prints "tick N" every 10 seconds for 2 minutes and then exits, e.g. for i in $(seq 1 12); do echo "tick $i"; sleep 10; done (use the PowerShell equivalent if Bash is not available).
+
+2. Right after that, spawn these five subagents in parallel, all in one go:
+   - model haiku, "Poet": write three short poems about lighthouses into cockpit-demo/poems/, one file per poem.
+   - model haiku, "Lister": write three files into cockpit-demo/lists/: 10 fruits, 10 cities, 10 colors.
+   - model haiku, "Counter": write cockpit-demo/numbers.md with a table of the squares and cubes of 1 to 20, then read it back and check every row.
+   - model sonnet, "Coder": write a dependency-free JavaScript module cockpit-demo/calc.js (add, subtract, multiply, divide, with an error on division by zero) and cockpit-demo/calc.test.js using only node:assert, then read both back and review them.
+   - model sonnet, "Reviewer": wait until files appear in cockpit-demo/, then read every file that exists and write cockpit-demo/REVIEW.md with one remark per file.
+   Every subagent works in at least four separate steps, writes a one-line status before each step and runs sleep 10 between steps, so that each one takes about 1.5 minutes.
+
+3. When all subagents are done and the background command has finished, read its output and answer with a short table: agent, model, files written, duration.
+```
+
 ## Configuration
 
 All settings are optional environment variables (for Docker: copy `.env.example` to `.env`).
