@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import http from "node:http";
 import net from "node:net";
 import { rm } from "node:fs/promises";
@@ -8,6 +8,7 @@ import { buildApp, type BuiltApp } from "../../server/src/app.js";
 import { loadConfig } from "../../server/src/config.js";
 import { agentPath, appendLines, makeTmp, masterPath, promptLine, writeLines } from "./helpers.js";
 import { SseClient } from "./sse-client.js";
+import { statuslineCommand as commandFor } from "../../hooks/install-hooks.mjs";
 
 process.env["COCKPIT_LOG"] = "silent";
 
@@ -67,9 +68,13 @@ function post(path: string, body: string, headers: Record<string, string> = { "c
   });
 }
 
-function runShell(cmd: string, input: string): Promise<{ stdout: string; status: number | null }> {
+function runShell(
+  cmd: string,
+  input: string,
+  opts: { shell?: string; env?: NodeJS.ProcessEnv } = {}
+): Promise<{ stdout: string; status: number | null }> {
   return new Promise((resolve, reject) => {
-    const child = spawn("sh", ["-c", cmd], { stdio: ["pipe", "pipe", "ignore"] });
+    const child = spawn(opts.shell ?? "sh", ["-c", cmd], { stdio: ["pipe", "pipe", "ignore"], env: opts.env ?? process.env });
     let stdout = "";
     child.stdout.setEncoding("utf8");
     child.stdout.on("data", (d: string) => {
@@ -206,15 +211,43 @@ describe("statusline endpoint", () => {
 
   it("works with the exact curl one-liner the installer writes", async () => {
     await start();
-    const res = await runShell(`curl -s -m 1 -X POST -H 'Content-Type: application/json' --data-binary @- 'http://127.0.0.1:${port}/statusline?src=cockpit' || true`, statusBody());
+    const res = await runShell(commandFor(port), statusBody());
     expect(res.status).toBe(0);
     expect(res.stdout).toBe("Cockpit · 5h 42 % · 7d 18 %\n");
+  });
+
+  it("the one-liner bypasses a configured proxy in every available shell", async () => {
+    await start();
+    expect(commandFor(port)).toContain("--noproxy '*'");
+    let proxied = 0;
+    const proxy = http.createServer((_req, res) => {
+      proxied++;
+      res.end("from proxy\n");
+    });
+    await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+    const proxyUrl = `http://127.0.0.1:${(proxy.address() as net.AddressInfo).port}`;
+    const env = { ...process.env, http_proxy: proxyUrl, HTTP_PROXY: proxyUrl, ALL_PROXY: proxyUrl, all_proxy: proxyUrl, NO_PROXY: "", no_proxy: "" };
+    try {
+      const shells = ["sh", "bash", "zsh"].filter((sh) => spawnSync(sh, ["-c", "true"]).status === 0);
+      expect(shells).toContain("sh");
+      for (const shell of shells) {
+        const res = await runShell(commandFor(port), statusBody(), { shell, env });
+        expect(res.status, shell).toBe(0);
+        expect(res.stdout, shell).toBe("Cockpit · 5h 42 % · 7d 18 %\n");
+      }
+      // Control: without --noproxy curl really would have used the proxy.
+      const control = await runShell(commandFor(port).replace("--noproxy '*' ", ""), statusBody(), { env });
+      expect(control.stdout).toBe("from proxy\n");
+      expect(proxied).toBe(1);
+    } finally {
+      await new Promise<void>((resolve) => proxy.close(() => resolve()));
+    }
   });
 
   it("the one-liner prints nothing and exits 0 when the cockpit is down", async () => {
     await start();
     const dead = await freePort();
-    const res = await runShell(`curl -s -m 1 -X POST -H 'Content-Type: application/json' --data-binary @- 'http://127.0.0.1:${dead}/statusline?src=cockpit' || true`, statusBody());
+    const res = await runShell(commandFor(dead), statusBody());
     expect(res.status).toBe(0);
     expect(res.stdout).toBe("");
   });

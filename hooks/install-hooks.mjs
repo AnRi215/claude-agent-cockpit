@@ -52,6 +52,8 @@ Statuszeile (--statusline):
   /statusline?src=cockpit schickt und die Antwort des Cockpits als Statuszeile zeigt. Läuft das
   Cockpit nicht, bleibt die Zeile leer; Claude Code arbeitet normal weiter. Eine fremde, schon
   vorhandene Statuszeile wird nie überschrieben (Exit-Code 4). --uninstall entfernt nur die eigene.
+  Als eigene gilt nur genau der Befehl, den der Installer schreibt; ein zusammengesetzter Befehl
+  mit derselben URL gilt als fremd. curl umgeht mit --noproxy '*' jeden eingestellten Proxy.
   Nur Claude Code im Terminal führt die Statuszeile aus, die VS-Code-Erweiterung nicht.
 
 Exit-Codes:
@@ -127,16 +129,26 @@ function desiredGroup(event, port) {
   return NO_MATCHER.has(event) ? { hooks } : { matcher: "*", hooks };
 }
 
-function statuslineCommand(port) {
-  return `curl -s -m 1 -X POST -H 'Content-Type: application/json' --data-binary @- 'http://127.0.0.1:${port}${STATUSLINE_MARKER}' || true`;
+// --noproxy '*': curl honours http_proxy/ALL_PROXY even for 127.0.0.1, so without it the
+// status line JSON (cwd, transcript path, session id, cost) could be sent to a proxy.
+// Single quotes keep the * literal in zsh, bash and Git Bash on Windows.
+export function statuslineCommand(port) {
+  return `curl -s -m 1 --noproxy '*' -X POST -H 'Content-Type: application/json' --data-binary @- 'http://127.0.0.1:${port}${STATUSLINE_MARKER}' || true`;
 }
+
+// Exactly the forms this installer writes (current, and the earlier one without --noproxy),
+// with any valid port. A composite command that merely contains our URL is foreign.
+const OUR_STATUSLINE_RE =
+  /^curl -s -m 1 (?:--noproxy '\*' )?-X POST -H 'Content-Type: application\/json' --data-binary @- 'http:\/\/127\.0\.0\.1:([1-9]\d{0,4})\/statusline\?src=cockpit' \|\| true$/;
 
 function desiredStatusline(port) {
   return { type: "command", command: statuslineCommand(port) };
 }
 
-function isOurStatusline(value) {
-  return isObject(value) && typeof value.command === "string" && value.command.includes(STATUSLINE_MARKER);
+export function isOurStatusline(value) {
+  if (!isObject(value) || typeof value.command !== "string") return false;
+  const m = OUR_STATUSLINE_RE.exec(value.command);
+  return m !== null && Number(m[1]) <= 65535;
 }
 
 function installStatusline(data, port) {
@@ -589,14 +601,25 @@ function run(argv) {
   return 0;
 }
 
-try {
-  process.exitCode = run(process.argv.slice(2));
-} catch (err) {
-  if (err instanceof ExitError) {
-    console.error(err.message);
-    process.exitCode = err.code;
-  } else {
-    console.error(`Unerwarteter Fehler: ${err && err.message ? err.message : err}`);
-    process.exitCode = 2;
+function isMain() {
+  if (!process.argv[1]) return false;
+  try {
+    return fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
+
+if (isMain()) {
+  try {
+    process.exitCode = run(process.argv.slice(2));
+  } catch (err) {
+    if (err instanceof ExitError) {
+      console.error(err.message);
+      process.exitCode = err.code;
+    } else {
+      console.error(`Unerwarteter Fehler: ${err && err.message ? err.message : err}`);
+      process.exitCode = 2;
+    }
   }
 }
