@@ -75,6 +75,12 @@ interface AgentState {
   command?: string;
   usage: TokenUsage;
   usageIds: Map<string, UsageCounts>;
+  backfill?: UsageBackfillToken;
+}
+
+/** Marks a pending head backfill. earlyIds: every message id counted since the tail read began. */
+export interface UsageBackfillToken {
+  earlyIds: Set<string>;
 }
 
 interface PendingFinish {
@@ -133,6 +139,7 @@ const ORPHAN_KEY_CAP = 200;
 const HOOK_RESET_GRACE_MS = 3000;
 const AGENT_RESUME_GRACE_MS = 2000;
 export const USAGE_IDS_PER_AGENT = 64;
+const BACKFILL_EARLY_IDS_CAP = 200_000;
 const REFINISH: ReadonlySet<FinishSource> = new Set<FinishSource>(["handback", "task-notification", "master-tool-result"]);
 const RESUMABLE: ReadonlySet<FinishSource> = new Set<FinishSource>(["handback", "task-notification", "master-tool-result", "hook-subagent-stop", "meta-finished"]);
 
@@ -278,10 +285,62 @@ export class Store {
     a.pendingTools.clear();
     a.usage = emptyUsage();
     a.usageIds.clear();
+    delete a.backfill;
     delete a.currentAction;
     s.dirtyLines.delete(a.id);
     this.resnapshotKeys.add(key);
     this.touch(s, a);
+  }
+
+  /**
+   * Call before the tail of a large file is ingested. From now on every counted message id is
+   * remembered so that the head backfill can skip ids the tail already accounts for.
+   */
+  beginUsageBackfill(key: string, target: Target, seenAt: number = this.clock()): UsageBackfillToken | undefined {
+    const s = this.sessions.get(key);
+    if (!s) return undefined;
+    const a = target.kind === "master" ? s.master : this.agentFor(s, target.agentId, target.workflowId, seenAt);
+    if (a.kind === "task") return undefined;
+    const token: UsageBackfillToken = { earlyIds: new Set() };
+    a.backfill = token;
+    return token;
+  }
+
+  /**
+   * Adds the usage of the skipped file head. Ids in `recent` (the head's last ids) that the tail
+   * already counted are taken out again: the later (tail) occurrence supersedes the head one.
+   * Returns false when the token is stale (reset, agent removed, newer backfill).
+   */
+  applyUsageBackfill(
+    key: string,
+    target: Target,
+    token: UsageBackfillToken,
+    head: { total: TokenUsage; recent: Map<string, UsageCounts> }
+  ): boolean {
+    const s = this.sessions.get(key);
+    if (!s) return false;
+    const a = target.kind === "master" ? s.master : s.agents.get(target.agentId);
+    if (!a || a.backfill !== token) return false;
+    delete a.backfill;
+    const sum: TokenUsage = { ...head.total };
+    for (const [id, u] of head.recent) if (token.earlyIds.has(id)) addUsage(sum, u, -1);
+    token.earlyIds.clear();
+    if (!hasUsage(sum)) return true;
+    a.usage.input += sum.input;
+    a.usage.output += sum.output;
+    a.usage.cacheRead += sum.cacheRead;
+    a.usage.cacheWrite += sum.cacheWrite;
+    // Not touch(): old usage arriving late is no activity and must not change status or recency.
+    s.changed = true;
+    s.dirtyAgents.add(a.id);
+    this.sessionsDirty = true;
+    return true;
+  }
+
+  cancelUsageBackfill(key: string, target: Target, token: UsageBackfillToken): void {
+    const s = this.sessions.get(key);
+    const a = s && (target.kind === "master" ? s.master : s.agents.get(target.agentId));
+    if (a && a.backfill === token) delete a.backfill;
   }
 
   ingestTranscript(key: string, target: Target, records: TranscriptRecord[], seenAt: number): void {
@@ -588,6 +647,7 @@ export class Store {
       addUsage(a.usage, u);
       return;
     }
+    if (a.backfill && a.backfill.earlyIds.size < BACKFILL_EARLY_IDS_CAP) a.backfill.earlyIds.add(messageId);
     const seen = a.usageIds.get(messageId);
     if (seen) {
       addUsage(a.usage, seen, -1);

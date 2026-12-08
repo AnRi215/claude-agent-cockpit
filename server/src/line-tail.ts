@@ -9,6 +9,8 @@ export interface LineTailResult {
   lines: string[];
   reset: boolean;
   missing: boolean;
+  /** Set on the read that skipped a file head: the head [0, headEnd) ends at a line boundary. */
+  headEnd?: number;
 }
 
 const CHUNK = 1024 * 1024;
@@ -24,6 +26,8 @@ export class LineTail {
   private started = false;
   private skipPartial = false;
   private droppedCount = 0;
+  private initialSkip = false;
+  private foundHeadEnd: number | undefined;
 
   constructor(filePath: string, options: LineTailOptions) {
     this.filePath = filePath;
@@ -57,13 +61,16 @@ export class LineTail {
         this.carry = Buffer.alloc(0);
         this.started = false;
         this.skipPartial = false;
+        this.initialSkip = false;
       }
       this.inode = st.ino;
+      this.foundHeadEnd = undefined;
       if (!this.started) {
         this.started = true;
         if (st.size > this.initialTailBytes) {
           this.offset = st.size - this.initialTailBytes - 1;
           this.skipPartial = true;
+          this.initialSkip = true;
         }
       }
       const lines: string[] = [];
@@ -76,13 +83,16 @@ export class LineTail {
         this.offset += bytesRead;
         this.consume(chunk.subarray(0, bytesRead), lines);
       }
-      return { lines, reset, missing: false };
+      const res: LineTailResult = { lines, reset, missing: false };
+      if (this.foundHeadEnd !== undefined) res.headEnd = this.foundHeadEnd;
+      return res;
     } finally {
       await fh.close();
     }
   }
 
   private consume(data: Buffer, out: string[]): void {
+    const bufStart = this.offset - data.length - this.carry.length;
     let buf = this.carry.length > 0 ? Buffer.concat([this.carry, data]) : Buffer.from(data);
     this.carry = Buffer.alloc(0);
     if (this.skipPartial) {
@@ -90,6 +100,10 @@ export class LineTail {
       if (nl < 0) return;
       buf = buf.subarray(nl + 1);
       this.skipPartial = false;
+      if (this.initialSkip) {
+        this.initialSkip = false;
+        this.foundHeadEnd = bufStart + nl + 1;
+      }
     }
     let start = 0;
     for (;;) {

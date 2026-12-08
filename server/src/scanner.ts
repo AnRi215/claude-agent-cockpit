@@ -5,7 +5,8 @@ import type { SourceState } from "../../shared/protocol.js";
 import type { Config } from "./config.js";
 import type { Debug } from "./debug.js";
 import { LineTail } from "./line-tail.js";
-import type { Store, Target } from "./store.js";
+import { scanHeadUsage } from "./usage-backfill.js";
+import type { Store, Target, UsageBackfillToken } from "./store.js";
 import {
   classifyPath,
   parseJournalLine,
@@ -18,6 +19,7 @@ import {
 
 const FS_CONCURRENCY = 16;
 const SESSION_CONCURRENCY = 4;
+const BACKFILL_CONCURRENCY = 2;
 const RECHECK_OLD_MS = 10_000;
 const MAX_WALK_DEPTH = 4;
 const DEBOUNCE_MS = 50;
@@ -37,6 +39,11 @@ interface FileState {
   ino: number;
   tail?: LineTail;
   seen: boolean;
+  backfill?: BackfillJob;
+}
+
+interface BackfillJob {
+  aborted: boolean;
 }
 
 interface Track {
@@ -86,6 +93,10 @@ export class Scanner {
   private pendingKeys = new Set<string>();
   private pendingFull = false;
   private waiters: Array<() => void> = [];
+  private stopped = false;
+  private backfillActive = 0;
+  private readonly backfillQueue: Array<() => void> = [];
+  private readonly backfillJobs = new Set<Promise<void>>();
 
   constructor(
     private readonly config: Config,
@@ -102,6 +113,7 @@ export class Scanner {
   start(): void {
     if (this.running) return;
     this.running = true;
+    this.stopped = false;
     const loop = (): void => {
       if (!this.running) return;
       this.exclusive(() => this.scanAll()).finally(() => {
@@ -115,11 +127,18 @@ export class Scanner {
 
   async stop(): Promise<void> {
     this.running = false;
+    this.stopped = true;
     if (this.timer) clearTimeout(this.timer);
     if (this.debounceTimer) clearTimeout(this.debounceTimer);
     this.debounceTimer = undefined;
     await this.chain;
+    await this.backfillIdle();
     for (const w of this.waiters.splice(0)) w();
+  }
+
+  /** Resolves when no usage backfill is running or queued. */
+  async backfillIdle(): Promise<void> {
+    while (this.backfillJobs.size > 0) await Promise.all([...this.backfillJobs]);
   }
 
   scanOnce(): Promise<void> {
@@ -245,6 +264,8 @@ export class Scanner {
   }
 
   private dropSession(key: string): void {
+    const track = this.tracked.get(key);
+    if (track) for (const st of track.files.values()) if (st.backfill) st.backfill.aborted = true;
     this.tracked.delete(key);
     this.skipped.delete(key);
     this.store.removeSession(key);
@@ -317,6 +338,8 @@ export class Scanner {
     const goneAgents = new Set<string>();
     for (const rel of [...current.files.keys()]) {
       if (present.has(rel)) continue;
+      const goneState = current.files.get(rel);
+      if (goneState?.backfill) goneState.backfill.aborted = true;
       current.files.delete(rel);
       const gone = classifyPath(rel);
       if (!gone || !gone.agentId || (gone.kind !== "agent" && gone.kind !== "agent-meta")) continue;
@@ -370,6 +393,43 @@ export class Scanner {
       if (st) out.push({ ...f, stats: st });
     });
     return out;
+  }
+
+  private startBackfill(
+    state: FileState,
+    abs: string,
+    key: string,
+    target: Target,
+    headEnd: number,
+    token: UsageBackfillToken
+  ): void {
+    const job: BackfillJob = { aborted: false };
+    state.backfill = job;
+    const run = async (): Promise<void> => {
+      await new Promise<void>((resolve) => {
+        if (this.backfillActive < BACKFILL_CONCURRENCY) {
+          this.backfillActive += 1;
+          resolve();
+        } else this.backfillQueue.push(() => {
+          this.backfillActive += 1;
+          resolve();
+        });
+      });
+      try {
+        const head = job.aborted || this.stopped ? undefined : await scanHeadUsage(abs, headEnd, () => job.aborted || this.stopped);
+        if (head && !job.aborted && !this.stopped) this.store.applyUsageBackfill(key, target, token, head);
+        else this.store.cancelUsageBackfill(key, target, token);
+      } catch (error) {
+        this.debug.error(errCode(error));
+        this.store.cancelUsageBackfill(key, target, token);
+      } finally {
+        if (state.backfill === job) delete state.backfill;
+        this.backfillActive -= 1;
+        this.backfillQueue.shift()?.();
+      }
+    };
+    const p = run().finally(() => this.backfillJobs.delete(p));
+    this.backfillJobs.add(p);
   }
 
   private async processFile(track: Track, f: FileEntry): Promise<void> {
@@ -433,7 +493,16 @@ export class Scanner {
       return;
     }
 
-    if (res.reset) this.store.resetTarget(key, target);
+    if (res.reset) {
+      // Truncation or rotation wins over a running backfill: the store reset drops its token.
+      if (state.backfill) state.backfill.aborted = true;
+      this.store.resetTarget(key, target);
+    }
+    if (res.headEnd !== undefined && res.headEnd > 0) {
+      if (state.backfill) state.backfill.aborted = true;
+      const token = this.store.beginUsageBackfill(key, target, seenAt);
+      if (token) this.startBackfill(state, f.abs, key, target, res.headEnd, token);
+    }
     if (res.lines.length === 0) return;
     const records: TranscriptRecord[] = [];
     const cwd = this.store.getCwd(key);

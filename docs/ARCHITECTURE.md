@@ -9,6 +9,7 @@ shared/protocol.ts            Typen für SSE-Protokoll (Server und Browser)
 server/src/config.ts          Konfiguration aus Umgebungsvariablen
 server/src/transcript-adapter.ts  ALLE Format-Annahmen (Pfade, JSONL, meta.json, journal, Hook-Payload)
 server/src/line-tail.ts       Liest neue vollständige Zeilen ab Dateiposition (Buffer, UTF-8-sicher)
+server/src/usage-backfill.ts  Streamt den beim Tail-Lesen übersprungenen Dateianfang und summiert Token-Verbrauch
 server/src/store.ts           Zustand im Speicher, Statusmodell, Änderungs-Benachrichtigung
 server/src/status.ts          Reine Statusfunktion
 server/src/scanner.ts         Pollt /data/projects, entdeckt Dateien, füttert Store
@@ -102,7 +103,13 @@ Der Adapter erzeugt pro `assistant`-Zeile mit gültiger `usage` einen Datensatz 
 
 Der Store zählt pro Agent (Master eingeschlossen) jede `messageId` genau einmal: Kommt dieselbe ID erneut, wird der alte Beitrag abgezogen und der neue addiert (die letzte gesehene `usage` gilt, `output_tokens` kann wachsen). Die gemerkten IDs sind pro Agent auf die letzten 64 begrenzt (`USAGE_IDS_PER_AGENT`, älteste fliegt raus; ihr Beitrag bleibt in der Summe). Zeilen ohne ID zählen einzeln. Beim Neulesen einer Datei (`reset`: Datei kürzer oder neue Inode) werden Summe und IDs des Ziels gelöscht und neu gezählt. Hintergrund-Tasks haben keinen Verbrauch.
 
-Protokoll: `AgentMeta.usage?` und `SessionSummary.usage?` (`{input, output, cacheRead, cacheWrite}`), nur wenn etwas gezählt wurde. Die Session-Summe ist Master plus alle Agents. Beim ersten Lesen großer Dateien wird nur das Ende gelesen (`COCKPIT_INITIAL_TAIL_BYTES`), der Verbrauch davor fehlt dann in der Summe.
+Protokoll: `AgentMeta.usage?` und `SessionSummary.usage?` (`{input, output, cacheRead, cacheWrite}`), nur wenn etwas gezählt wurde. Die Session-Summe ist Master plus alle Agents.
+
+Backfill: Beim ersten Lesen großer Dateien wird nur das Ende gelesen (`COCKPIT_INITIAL_TAIL_BYTES`). Den übersprungenen Anfang `[0, headEnd)` (`headEnd` = erste Zeilengrenze im Tail, von `LineTail` gemeldet) liest `server/src/usage-backfill.ts` einmal asynchron und gestreamt nach (1-MiB-Blöcke, `setImmediate`-Pause pro Block, Speicher begrenzt; Vorfilter auf Bytes: nur Zeilen mit `"usage"` und `"assistant"` werden mit `JSON.parse` gelesen). Das gilt für Master- und Subagent-Dateien (Journals nicht), höchstens 2 Backfills gleichzeitig, nur für Sessions im Verlaufsfenster, das der Scanner ohnehin liest. Die Summe des Anfangs wird zur Agent-Summe addiert und läuft über den normalen Batch-Pfad (`touch` entfällt bewusst: nachgereichter Verbrauch ist keine Aktivität). Bis dahin ist die Summe zu niedrig.
+
+Grenze Anfang/Tail: Der Backfill zählt wie der Live-Pfad (letzte Zeile je `messageId` gilt, 64 IDs). Eine ID kann hinter und vor `headEnd` stehen. Damit der begrenzte 64-IDs-Speicher nicht zu Doppelzählung führt, merkt der Store ab Beginn des Tail-Lesens jede gezählte `messageId` in einer eigenen Menge (`earlyIds`, bis zum Backfill-Ende, Obergrenze 200 000). Beim Zusammenführen werden die letzten 64 IDs des Anfangs, die in `earlyIds` stehen, wieder abgezogen, denn die spätere (Tail-)Zeile gilt. Restgrenze wie im Live-Pfad: Eine ID, die im Anfang schon aus den 64 herausgefallen ist und später wieder auftaucht, zählt doppelt.
+
+Abbruch: Wird die Datei während des Backfills gekürzt oder ersetzt (kleinere Größe, andere Inode, `reset`), Session verworfen oder Datei entfernt, bricht der Backfill ab. `resetTarget` verwirft das Token, das Neulesen zählt neu und startet bei Bedarf einen neuen Backfill.
 
 ## Kontingent (Statuszeile)
 

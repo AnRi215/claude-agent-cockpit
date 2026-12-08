@@ -328,6 +328,18 @@ function tokenCount(v: unknown): number | undefined {
   return Math.min(Math.floor(v), MAX_TOKENS);
 }
 
+/** Usage of one transcript line (assistant lines only), same rules as parseTranscriptLine. */
+export function parseUsageLine(line: string): { messageId?: string; usage: UsageCounts } | null {
+  let v: unknown;
+  try {
+    v = JSON.parse(line);
+  } catch {
+    return null;
+  }
+  if (!isObj(v) || v["type"] !== "assistant" || v["isMeta"] === true) return null;
+  return parseUsage(v["message"]);
+}
+
 export function parseUsage(message: unknown): { messageId?: string; usage: UsageCounts } | null {
   if (!isObj(message)) return null;
   const u = message["usage"];
