@@ -14,3 +14,5 @@ playwright-report/
 tmp/
 privat/
 .claude/
+packaging/win-app/bin/
+packaging/win-app/obj/

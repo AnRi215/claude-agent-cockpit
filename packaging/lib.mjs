@@ -288,6 +288,137 @@ export function webAssetKeys(relPaths) {
   return [...relPaths].map((p) => p.split(/[\\/]/).join("/")).sort();
 }
 
+export const WIN_SERVER_EXE = "agent-cockpit-server.exe";
+export const WIN_APP_COPYRIGHT = "Copyright (C) 2026 AnRi215. AGPL-3.0-only. Includes Node.js (MIT), .NET (MIT) and WebView2 SDK (BSD-3-Clause).";
+export const WIN_SERVER_COPYRIGHT = "Copyright (C) 2026 AnRi215. AGPL-3.0-only. Includes Node.js (MIT).";
+export const BUNDLE_SIGNATURE = Buffer.from("8b1202b96a612038727b930214d7a03213f5b9e6efae3318ee3b2dce24b36aae", "hex");
+
+function resName(value) {
+  if (typeof value === "number") {
+    const b = Buffer.alloc(4);
+    b.writeUInt16LE(0xffff, 0);
+    b.writeUInt16LE(value, 2);
+    return b;
+  }
+  return Buffer.from(`${value.toUpperCase()}\0`, "utf16le");
+}
+
+function pad4(buf) {
+  const rest = buf.length % 4;
+  return rest === 0 ? buf : Buffer.concat([buf, Buffer.alloc(4 - rest)]);
+}
+
+export function winResFile(entries) {
+  const parts = [];
+  const record = (type, id, lang, data, flags) => {
+    const names = pad4(Buffer.concat([resName(type), resName(id)]));
+    const head = Buffer.alloc(8);
+    const tail = Buffer.alloc(16);
+    head.writeUInt32LE(data.length, 0);
+    head.writeUInt32LE(8 + names.length + 16, 4);
+    tail.writeUInt16LE(flags, 4);
+    tail.writeUInt16LE(lang, 6);
+    parts.push(head, names, tail, pad4(data));
+  };
+  record(0, 0, 0, Buffer.alloc(0), 0);
+  for (const e of entries) record(e.type, e.id, e.lang, Buffer.from(e.bin), 0x1030);
+  return Buffer.concat(parts);
+}
+
+export function peInfo(buf) {
+  if (buf.length < 64 || buf.readUInt16LE(0) !== 0x5a4d) throw new Error("Keine PE-Datei (MZ fehlt)");
+  const pe = buf.readUInt32LE(0x3c);
+  if (buf.readUInt32LE(pe) !== 0x00004550) throw new Error("Keine PE-Datei (PE-Signatur fehlt)");
+  const opt = pe + 24;
+  return { machine: buf.readUInt16LE(pe + 4), pe32plus: buf.readUInt16LE(opt) === 0x20b, subsystem: buf.readUInt16LE(opt + 68) };
+}
+
+export function parseBundle(buf) {
+  const at = buf.indexOf(BUNDLE_SIGNATURE);
+  if (at < 8 || buf.indexOf(BUNDLE_SIGNATURE, at + 1) !== -1) throw new Error("Bundle-Signatur nicht eindeutig gefunden");
+  let p = Number(buf.readBigInt64LE(at - 8));
+  if (p <= 0 || p >= buf.length) throw new Error("Kein .NET-Single-File-Bundle");
+  const str = () => {
+    let len = 0;
+    let shift = 0;
+    let byte;
+    do {
+      byte = buf[p++];
+      len |= (byte & 0x7f) << shift;
+      shift += 7;
+    } while (byte & 0x80);
+    const s = buf.toString("utf8", p, p + len);
+    p += len;
+    return s;
+  };
+  const major = buf.readUInt32LE(p);
+  const minor = buf.readUInt32LE(p + 4);
+  const count = buf.readInt32LE(p + 8);
+  p += 12;
+  if (major < 6) throw new Error(`Bundle-Version ${major}.${minor} wird nicht unterstuetzt`);
+  const id = str();
+  p += 40;
+  const files = [];
+  for (let i = 0; i < count; i++) {
+    const offset = Number(buf.readBigInt64LE(p));
+    const size = Number(buf.readBigInt64LE(p + 8));
+    const compressedSize = Number(buf.readBigInt64LE(p + 16));
+    const type = buf[p + 24];
+    p += 25;
+    files.push({ path: str(), offset, size, compressedSize, type });
+  }
+  return { major, minor, id, files };
+}
+
+export function bundleEntryData(buf, entry, inflateRaw) {
+  const stored = buf.subarray(entry.offset, entry.offset + (entry.compressedSize > 0 ? entry.compressedSize : entry.size));
+  const data = entry.compressedSize > 0 ? inflateRaw(stored) : stored;
+  if (data.length !== entry.size) throw new Error(`Bundle-Eintrag hat falsche Groesse: ${entry.path}`);
+  return data;
+}
+
+export function findLeaks(buf, needles) {
+  return needles.filter((n) => n && (buf.includes(Buffer.from(n, "utf8")) || buf.includes(Buffer.from(n, "utf16le"))));
+}
+
+export function leakNeedles(root, home) {
+  const list = [root, "/Users/"];
+  if (home && home.length > 3) list.push(home);
+  if (root.includes("/")) list.push(root.split("/").join("\\"));
+  return [...new Set(list)];
+}
+
+export function dotnetPublishArgs({ project, output, version, arch = "x64" }) {
+  return [
+    "publish", project,
+    "--nologo",
+    "-c", "Release",
+    "-r", `win-${winArchName(arch)}`,
+    "--self-contained", "true",
+    "-o", output,
+    "-p:PublishSingleFile=true",
+    "-p:IncludeNativeLibrariesForSelfExtract=true",
+    "-p:EnableCompressionInSingleFile=true",
+    "-p:EnableWindowsTargeting=true",
+    "-p:RestoreLockedMode=true",
+    `-p:Version=${version}`
+  ];
+}
+
+export function dotnetEnv({ payload, sha256, size, icon, res }) {
+  return {
+    DOTNET_CLI_TELEMETRY_OPTOUT: "1",
+    DOTNET_NOLOGO: "1",
+    DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1",
+    CockpitServerPayload: payload,
+    CockpitServerSha256: sha256,
+    CockpitServerSize: String(size),
+    CockpitIcon: icon,
+    CockpitWin32Res: res,
+    CockpitCopyright: WIN_APP_COPYRIGHT
+  };
+}
+
 export function seaConfig({ main, output, executable, assets }) {
   return {
     main,
