@@ -611,6 +611,8 @@ export function App() {
           offset={st.clockOffset}
           prefs={{ onlyActive, noAnim, fullscreen, light: theme === "light" }}
           colorMode={colorMode}
+          summary={st.summary}
+          quota={st.quota}
           onProject={selectProject}
           onSession={selectSession}
           onToggle={onToggle}

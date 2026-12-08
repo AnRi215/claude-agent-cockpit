@@ -1,8 +1,9 @@
-import type { SessionSummary } from "../../../shared/protocol";
+import type { QuotaEvent, SessionSummary } from "../../../shared/protocol";
 import { agoText, formatClock, relativeTime } from "../format";
 import { useLang, useT, type Lang } from "../i18n";
 import type { ColorMode } from "../theme";
 import { useTick } from "../ticker";
+import { HeaderUsage } from "./Usage";
 
 export interface Prefs {
   onlyActive: boolean;
@@ -32,6 +33,8 @@ interface Props {
   viewMax?: 1 | 2 | 3;
   onCycleView?: () => void;
   colorMode?: ColorMode;
+  summary?: SessionSummary | null;
+  quota?: QuotaEvent | null;
 }
 
 const startFormats: Record<Lang, Intl.DateTimeFormat> = {
@@ -61,7 +64,7 @@ function Sep() {
   );
 }
 
-export function Header({ sessions, allSessions, projectKey, manualKey, effectiveKey, online, counts, lastEventAt, now, offset, prefs, onProject, onSession, onToggle, helpOpen, onHelp, viewRows = 1, viewMax = 3, onCycleView, colorMode = "auto" }: Props) {
+export function Header({ sessions, allSessions, projectKey, manualKey, effectiveKey, online, counts, lastEventAt, now, offset, prefs, onProject, onSession, onToggle, helpOpen, onHelp, viewRows = 1, viewMax = 3, onCycleView, colorMode = "auto", summary = null, quota = null }: Props) {
   const lang = useLang();
   const t = useT();
   const projects = new Map<string, string>();
@@ -139,6 +142,7 @@ export function Header({ sessions, allSessions, projectKey, manualKey, effective
           </>
         ) : null}
       </div>
+      <HeaderUsage usage={summary?.usage} quota={quota} offset={offset} />
       <Sep />
       <div className="live">
         <span className={`conn ${online ? "conn-on" : "conn-off"}`} data-testid="conn-indicator" title={effectiveKey ?? ""}>

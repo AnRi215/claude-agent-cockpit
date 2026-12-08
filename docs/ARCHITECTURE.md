@@ -13,6 +13,8 @@ server/src/store.ts           Zustand im Speicher, Statusmodell, Änderungs-Bena
 server/src/status.ts          Reine Statusfunktion
 server/src/scanner.ts         Pollt /data/projects, entdeckt Dateien, füttert Store
 server/src/hook-handler.ts    POST /hook, validiert, beschleunigt
+server/src/statusline.ts      POST /statusline, nimmt Kontingent-Daten der Claude-Code-Statuszeile an
+server/src/quota.ts           Kontingent: Validierung, Speicher (nur RAM), Antworttext der Statuszeile
 server/src/stream.ts          SSE-Clients, Batching (max. 10 Batches/s)
 server/src/security.ts        Host/Origin-Prüfung, Sicherheits-Header, CSP
 server/src/static.ts          Ausliefern von dist/web aus dem Speicher
@@ -92,6 +94,31 @@ Jede Zeile ist ein JSON-Objekt. Relevante Felder:
 - Hintergrund-Task (kein Agent): `tool_use` mit `input.run_in_background: true` (Bash typisch, `input.command`, `input.description`) oder `name` `Monitor` bzw. `Workflow`; `Agent`/`Task` sind ausgenommen (das sind Agents, nicht doppelt zählen). Die Task-ID steht im `tool_result` zu dieser `tool_use_id`: Text `... running in background with ID: <id>. Output is being written to: ...` (Regex `with ID:? <id>`) oder `task id: <id>` (Monitor/Workflow, ohne Groß-/Kleinschreibung), gesucht nur in den ersten 300 Zeichen des Ergebnisses. Ein synchrones `Workflow`-Ergebnis ohne ID (z. B. `Workflow finished: …`) erzeugt daher keinen Task. Ohne erkennbare ID oder bei `is_error` entsteht kein Task. Die Output-Datei wird nie gelesen.
 - Ende eines Tasks: dieselbe `<task-notification>` wie bei Hintergrund-Agents mit `<task-id>ID</task-id>`; zusätzlich optional `<summary>` (einzeilig, max. 200 Zeichen) und `<exit-code>N</exit-code>` (oder `exit code N` in der Summary). `failed|killed|error|cancelled` oder Exit-Code ungleich 0 = failed, sonst done. Trifft die Notification vor der ID-Bestätigung ein, wird sie gemerkt (gedeckelt) und beim Anlegen des Tasks angewendet.
 - `SubagentHandback`: `tool_use` mit `name` `SubagentHandback` im Agent-Transcript = Ende dieses Agents (done).
+- Token-Verbrauch: `assistant`-Zeilen tragen `message.usage` (`input_tokens`, `output_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens`, weitere Felder ignoriert) und `message.id`. Claude Code schreibt pro Inhaltsblock derselben API-Antwort eine eigene Zeile mit gleicher `message.id` und wiederholter `usage`.
+
+## Token-Verbrauch
+
+Der Adapter erzeugt pro `assistant`-Zeile mit gültiger `usage` einen Datensatz `usage` (`messageId`, `input`, `output`, `cacheRead`, `cacheWrite`). Zahlen: endlich, ≥ 0, abgerundet, gedeckelt bei 10^12; fehlende Cache-Felder = 0; mindestens `input_tokens` oder `output_tokens` muss eine Zahl sein. `messageId` nur bei `[A-Za-z0-9_-]{1,200}`.
+
+Der Store zählt pro Agent (Master eingeschlossen) jede `messageId` genau einmal: Kommt dieselbe ID erneut, wird der alte Beitrag abgezogen und der neue addiert (die letzte gesehene `usage` gilt, `output_tokens` kann wachsen). Die gemerkten IDs sind pro Agent auf die letzten 64 begrenzt (`USAGE_IDS_PER_AGENT`, älteste fliegt raus; ihr Beitrag bleibt in der Summe). Zeilen ohne ID zählen einzeln. Beim Neulesen einer Datei (`reset`: Datei kürzer oder neue Inode) werden Summe und IDs des Ziels gelöscht und neu gezählt. Hintergrund-Tasks haben keinen Verbrauch.
+
+Protokoll: `AgentMeta.usage?` und `SessionSummary.usage?` (`{input, output, cacheRead, cacheWrite}`), nur wenn etwas gezählt wurde. Die Session-Summe ist Master plus alle Agents. Beim ersten Lesen großer Dateien wird nur das Ende gelesen (`COCKPIT_INITIAL_TAIL_BYTES`), der Verbrauch davor fehlt dann in der Summe.
+
+## Kontingent (Statuszeile)
+
+Quelle ist ausschließlich die Statuszeile von Claude Code (laut offizieller Doku code.claude.com/docs/en/statusline): Claude Code ruft den `statusLine`-Befehl mit JSON auf stdin auf; das JSON enthält für Claude.ai-Abos (Pro/Max) nach der ersten Antwort `rate_limits.five_hour` und `rate_limits.seven_day` mit `used_percentage` (0–100) und `resets_at` (Unix-Sekunden); jedes Fenster kann fehlen. Nur Claude Code im Terminal führt die Statuszeile aus, die VS-Code-Erweiterung nicht. Das Cockpit liest keine OAuth-Daten und baut keine Verbindung nach außen auf.
+
+Befehl (vom Installer mit `--statusline` eingetragen, braucht kein Node zur Laufzeit):
+
+```
+curl -s -m 1 -X POST -H 'Content-Type: application/json' --data-binary @- 'http://127.0.0.1:4790/statusline?src=cockpit' || true
+```
+
+Läuft das Cockpit nicht, druckt der Befehl nichts und endet mit 0. Unter Windows führt Claude Code ihn über Git Bash aus.
+
+Verarbeitung: Prozent auf 0–100 begrenzt, `resets_at` endlich, > 0 und vor dem Jahr 3000, sonst wird das Fenster verworfen. Gespeichert werden nur `fiveHour`/`sevenDay` (`usedPct`, `resetsAt` in ms) und `receivedAt` (Serverzeit), nur im Speicher, nie im Log. Eine Meldung ohne `rate_limits` ändert das gespeicherte Kontingent nicht; eine Meldung mit `rate_limits` ersetzt es vollständig. Ein Fenster gilt nur bis `resetsAt`, danach fällt es weg (Server beim Senden, Browser bei jeder Sekunde). Im Browser: älter als 15 Minuten (`receivedAt`) = blass mit „Stand: vor …“; ohne Fenster nur die Token-Summe mit Hinweis auf die Einrichtung.
+
+Anzeige: Balken nur für das Kontingent (Kopfzeile, „5h“ und „Woche“/„7d“, Prozent, Reset im Tooltip). Farben nach gerundetem Prozent: grün < 70, orange 70–84, rot ≥ 85 (`--quota-ok|warn|hot`, beide Themes geprüft). Token nur als Zahlen: Session-Summe in der Kopfzeile, je Agent in der Meta-Zeile der Spalte und beim Master; Tooltip mit Eingabe, Ausgabe, Cache gelesen, Cache geschrieben.
 
 ## meta.json (gemessen: Schlüssel)
 
@@ -136,16 +163,18 @@ Nie wird `done` geraten. Master: `finished` wird durch neue Zeilen vom Typ `user
 | GET | `/api/stream?session=<sessionKey>` | SSE |
 | GET | `/api/debug` | Zähler ohne Inhalte |
 | POST | `/hook?src=cockpit` | immer 200, leerer Body |
+| POST | `/statusline?src=cockpit` | `200 text/plain`: eine Zeile, z. B. `Cockpit · 5h 42 % · 7d 18 %` (ohne Kontingent `Cockpit`); `415` ohne JSON-Content-Type, `413` über 64 KB, `400` kein JSON-Objekt, `403` Browser-Anfrage oder falscher Host (alle mit leerem Body) |
 
 ### SSE
 
 Ereignisse (`event:` Name, `data:` JSON, `id:` fortlaufende Nummer pro Verbindung):
 
-1. `hello` (`HelloEvent`)
+1. `hello` (`HelloEvent`, mit `quota`: aktuelles Kontingent oder `null`)
 2. `sessions` (`SessionsEvent`) sofort und danach bei Änderung, höchstens 1/s
 3. `snapshot` (`SnapshotEvent`) für die gewählte Session; ohne `session`-Parameter die neueste aktive (sonst neueste)
 4. `batch` (`BatchEvent`) gesammelte Änderungen der gewählten Session, höchstens alle 100 ms
-5. Kommentar `: ping` alle 15 s
+5. `quota` (`QuotaEvent` oder `null`) an alle Clients, sobald sich das Kontingent ändert oder ein Fenster abläuft
+6. Kommentar `: ping` alle 15 s
 
 Sessionwechsel im Browser = neue EventSource-Verbindung mit anderem Parameter. Wird die gewählte Session neu angelegt, kommt ein neuer `snapshot`.
 
@@ -155,4 +184,5 @@ Sessionwechsel im Browser = neue EventSource-Verbindung mit anderem Parameter. W
 - `/api/stream` und `/hook`: vorhandener `Origin` muss `http://127.0.0.1:<port>` oder `http://localhost:<port>` (oder `COCKPIT_DEV_ORIGINS`) sein, sonst 403. Kein `Access-Control-Allow-Origin`.
 - Header auf allen Antworten: `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Resource-Policy: same-origin`.
 - `/hook`: Body-Limit 1 MB, jeder Fehler -> 200 leer.
+- `/statusline`: wie `/hook` Host- und Origin-Prüfung, zusätzlich 403 für jede Anfrage mit `Origin`, `Sec-Fetch-Mode` oder `Sec-Fetch-Site` (auch vom eigenen Origin; nur curl/Kommandozeile erlaubt). Nur `Content-Type: application/json`, Body-Limit 64 KB. `/api/debug` zählt nur `statuslineReceived`, `statuslineWithQuota` und Ablehnungsgründe.
 - Logs: nur Ereignisnamen, Zahlen, Fehlerklassen. Nie Pfade, Prompts, Texte.

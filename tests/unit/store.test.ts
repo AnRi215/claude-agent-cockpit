@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { loadConfig } from "../../server/src/config.js";
 import { Debug } from "../../server/src/debug.js";
-import { Store } from "../../server/src/store.js";
+import { Store, USAGE_IDS_PER_AGENT } from "../../server/src/store.js";
 import {
   parseHookPayload,
   parseTranscriptLine,
@@ -850,3 +850,94 @@ describe("resume after finish", () => {
   });
 });
 
+
+describe("token usage", () => {
+  const withUsage = (id: string | undefined, input: number, output: number, cacheRead = 0, cacheWrite = 0, content: unknown[] = [{ type: "text", text: "t" }]): unknown => ({
+    type: "assistant",
+    timestamp: new Date(now).toISOString(),
+    message: {
+      ...(id === undefined ? {} : { id }),
+      model: "m",
+      content,
+      usage: { input_tokens: input, output_tokens: output, cache_read_input_tokens: cacheRead, cache_creation_input_tokens: cacheWrite }
+    }
+  });
+
+  it("counts one API response once even when split over several lines, keeping the last usage", () => {
+    store.ingestTranscript(
+      KEY,
+      { kind: "master" },
+      recs(
+        withUsage("msg_a", 10, 5, 1000, 200, [{ type: "thinking", thinking: "" }]),
+        withUsage("msg_a", 10, 50, 1000, 200, [{ type: "text", text: "x" }]),
+        withUsage("msg_a", 10, 80, 1000, 200, [{ type: "tool_use", id: "t1", name: "Read", input: {} }]),
+        withUsage("msg_b", 1, 2, 3, 4)
+      ),
+      now
+    );
+    const d = store.getDetail(KEY)!;
+    expect(d.master.usage).toEqual({ input: 11, output: 82, cacheRead: 1003, cacheWrite: 204 });
+    expect(d.summary.usage).toEqual({ input: 11, output: 82, cacheRead: 1003, cacheWrite: 204 });
+  });
+
+  it("dedupes across separate reads of the same file", () => {
+    store.ingestTranscript(KEY, { kind: "master" }, recs(withUsage("msg_a", 10, 5)), now);
+    store.ingestTranscript(KEY, { kind: "master" }, recs(withUsage("msg_a", 10, 9)), now);
+    expect(store.getDetail(KEY)!.master.usage).toEqual({ input: 10, output: 9, cacheRead: 0, cacheWrite: 0 });
+  });
+
+  it("counts lines without message id each time", () => {
+    store.ingestTranscript(KEY, { kind: "master" }, recs(withUsage(undefined, 1, 1), withUsage(undefined, 1, 1)), now);
+    expect(store.getDetail(KEY)!.master.usage).toEqual({ input: 2, output: 2, cacheRead: 0, cacheWrite: 0 });
+  });
+
+  it("keeps usage per agent and sums master plus agents in the session summary", () => {
+    store.ingestTranscript(KEY, { kind: "master" }, recs(withUsage("m1", 100, 10, 5000, 0)), now);
+    store.ingestTranscript(KEY, { kind: "agent", agentId: "a1" }, recs(withUsage("x1", 20, 30, 400, 50)), now);
+    store.ingestTranscript(KEY, { kind: "agent", agentId: "a2" }, recs(withUsage("x1", 1, 2, 3, 4)), now);
+    const d = store.getDetail(KEY)!;
+    expect(d.agents.find((a) => a.id === "a1")?.usage).toEqual({ input: 20, output: 30, cacheRead: 400, cacheWrite: 50 });
+    expect(d.agents.find((a) => a.id === "a2")?.usage).toEqual({ input: 1, output: 2, cacheRead: 3, cacheWrite: 4 });
+    expect(d.summary.usage).toEqual({ input: 121, output: 42, cacheRead: 5403, cacheWrite: 54 });
+    expect(store.listSessions()[0]?.usage).toEqual(d.summary.usage);
+  });
+
+  it("sends usage in batches", () => {
+    store.drain();
+    store.ingestTranscript(KEY, { kind: "agent", agentId: "a1" }, recs(withUsage("x1", 2, 3)), now);
+    const b = store.drain().batches.find((x) => x.sessionKey === KEY)!;
+    expect(b.agents.find((a) => a.id === "a1")?.usage).toEqual({ input: 2, output: 3, cacheRead: 0, cacheWrite: 0 });
+    expect(b.summary?.usage).toEqual({ input: 2, output: 3, cacheRead: 0, cacheWrite: 0 });
+  });
+
+  it("omits usage when nothing was counted, and background tasks never carry usage", () => {
+    store.ingestTranscript(
+      KEY,
+      { kind: "master" },
+      recs(toolUse("bg1", "Bash", { command: "sleep 100", run_in_background: true }), toolResult("bg1", "Command running in background with ID: b77. Output is being written to: /tmp/x")),
+      now
+    );
+    const d = store.getDetail(KEY)!;
+    expect(d.master.usage).toBeUndefined();
+    expect(d.summary.usage).toBeUndefined();
+    const task = d.agents.find((a) => a.kind === "task");
+    expect(task).toBeDefined();
+    expect(task?.usage).toBeUndefined();
+  });
+
+  it("starts over when the file is re-read from the beginning", () => {
+    store.ingestTranscript(KEY, { kind: "master" }, recs(withUsage("m1", 10, 10)), now);
+    store.resetTarget(KEY, { kind: "master" });
+    expect(store.getDetail(KEY)!.master.usage).toBeUndefined();
+    store.ingestTranscript(KEY, { kind: "master" }, recs(withUsage("m1", 10, 10)), now);
+    expect(store.getDetail(KEY)!.master.usage).toEqual({ input: 10, output: 10, cacheRead: 0, cacheWrite: 0 });
+  });
+
+  it("keeps the dedupe memory bounded without losing totals", () => {
+    const n = USAGE_IDS_PER_AGENT * 4;
+    const lines = Array.from({ length: n }, (_, i) => withUsage(`msg_${i}`, 1, 1));
+    store.ingestTranscript(KEY, { kind: "master" }, recs(...lines), now);
+    store.ingestTranscript(KEY, { kind: "master" }, recs(withUsage(`msg_${n - 1}`, 1, 5)), now);
+    expect(store.getDetail(KEY)!.master.usage).toEqual({ input: n, output: n + 4, cacheRead: 0, cacheWrite: 0 });
+  });
+});

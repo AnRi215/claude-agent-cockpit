@@ -5,32 +5,37 @@ import type { Scanner } from "./scanner.js";
 import type { Store } from "./store.js";
 
 export const HOOK_BODY_LIMIT = 1024 * 1024;
-const OVERSIZE = Symbol("oversize");
+export const OVERSIZE = Symbol("oversize");
+
+type ParserDone = (err: Error | null, value?: unknown) => void;
+
+export function drainParser(limit: number): (req: unknown, payload: NodeJS.ReadableStream, done: ParserDone) => void {
+  return (_req, payload, done) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let oversize = false;
+    payload.on("data", (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > limit) {
+        oversize = true;
+        chunks.length = 0;
+        return;
+      }
+      chunks.push(chunk);
+    });
+    payload.on("end", () => {
+      done(null, oversize ? OVERSIZE : Buffer.concat(chunks).toString("utf8"));
+    });
+    payload.on("error", () => {
+      done(null, OVERSIZE);
+    });
+  };
+}
 
 export function registerHook(app: FastifyInstance, store: Store, scanner: Scanner, debug: Debug): void {
   void app.register(async (scope) => {
     scope.removeAllContentTypeParsers();
-    const drain = (_req: unknown, payload: NodeJS.ReadableStream, done: (err: Error | null, value?: unknown) => void): void => {
-      const chunks: Buffer[] = [];
-      let size = 0;
-      let oversize = false;
-      payload.on("data", (chunk: Buffer) => {
-        size += chunk.length;
-        if (size > HOOK_BODY_LIMIT) {
-          oversize = true;
-          chunks.length = 0;
-          return;
-        }
-        chunks.push(chunk);
-      });
-      payload.on("end", () => {
-        done(null, oversize ? OVERSIZE : Buffer.concat(chunks).toString("utf8"));
-      });
-      payload.on("error", () => {
-        done(null, OVERSIZE);
-      });
-    };
-    scope.addContentTypeParser("*", drain);
+    scope.addContentTypeParser("*", drainParser(HOOK_BODY_LIMIT));
 
     scope.post("/hook", async (request, reply) => {
       try {

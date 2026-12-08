@@ -279,6 +279,21 @@
 }
 
 
+.help-quota-list {
+  margin-top: 4px;
+}
+
+.help-cmd {
+  display: block;
+  margin: 4px 0 0;
+  padding: 2px 1ch;
+  background: var(--panel-2);
+  color: var(--text);
+  font-family: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .help-controls {
   grid-template-columns: max-content minmax(0, 1fr) max-content minmax(0, 1fr);
 }

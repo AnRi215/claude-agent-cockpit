@@ -3,10 +3,12 @@ import type { SessionsEvent } from "../../shared/protocol.js";
 import type { Config } from "./config.js";
 import { Debug } from "./debug.js";
 import { registerHook } from "./hook-handler.js";
+import { QuotaStore } from "./quota.js";
 import { Scanner } from "./scanner.js";
 import { registerSecurity } from "./security.js";
 import { loadStatic, registerStatic } from "./static.js";
 import { Store } from "./store.js";
+import { registerStatusline } from "./statusline.js";
 import { StreamHub } from "./stream.js";
 import { exportFileName, exportSessionText } from "./export.js";
 
@@ -20,6 +22,7 @@ export interface BuiltApp {
   scanner: Scanner;
   debug: Debug;
   hub: StreamHub;
+  quota: QuotaStore;
   close(): Promise<void>;
 }
 
@@ -28,7 +31,8 @@ export async function buildApp(config: Config, deps: AppDeps = {}): Promise<Buil
   const debug = new Debug();
   const store = new Store(config, debug, clock);
   const scanner = new Scanner(config, store, debug);
-  const hub = new StreamHub(config, store, scanner, debug, clock);
+  const quota = new QuotaStore(clock);
+  const hub = new StreamHub(config, store, scanner, debug, clock, quota);
   const app = Fastify({ logger: false, bodyLimit: 1048576, trustProxy: false, routerOptions: { maxParamLength: 300 } });
 
   registerSecurity(app, config);
@@ -93,6 +97,7 @@ export async function buildApp(config: Config, deps: AppDeps = {}): Promise<Buil
   );
 
   registerHook(app, store, scanner, debug);
+  registerStatusline(app, quota, debug);
   registerStatic(app, await loadStatic(config.staticDir));
 
   return {
@@ -101,6 +106,7 @@ export async function buildApp(config: Config, deps: AppDeps = {}): Promise<Buil
     scanner,
     debug,
     hub,
+    quota,
     async close() {
       await scanner.stop();
       hub.close();

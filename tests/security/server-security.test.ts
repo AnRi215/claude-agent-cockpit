@@ -221,3 +221,59 @@ describe("response headers", () => {
     }
   });
 });
+
+describe("statusline endpoint", () => {
+  const quotaJson = JSON.stringify({ rate_limits: { five_hour: { used_percentage: 12, resets_at: Math.floor(Date.now() / 1000) + 3600 } } });
+  const json = { "content-type": "application/json" };
+
+  it("accepts a plain local request without Origin", async () => {
+    const res = await request("POST", "/statusline?src=cockpit", { host: goodHost(), ...json }, quotaJson);
+    expect(res.status).toBe(200);
+    expect(res.body).toBe("Cockpit · 5h 12 %\n");
+    expect(res.headers["content-security-policy"]).toBeTruthy();
+    for (const k of Object.keys(res.headers)) expect(k.startsWith("access-control-"), k).toBe(false);
+  });
+
+  it("rejects foreign hosts", async () => {
+    for (const host of ["evil.com:4790", `evil.com:${port}`, `127.0.0.1:${port + 1}`, `localhost.evil.com:${port}`]) {
+      const res = await request("POST", "/statusline", { host, ...json }, quotaJson);
+      expect(res.status, host).toBe(403);
+      expect(res.body).toBe("");
+    }
+  });
+
+  it("rejects every browser request, even from the own origin", async () => {
+    for (const origin of ["http://evil.com", "null", `http://127.0.0.1:${port}`, `http://localhost:${port}`, `http://localhost:${devPort}`]) {
+      const res = await request("POST", "/statusline", { host: goodHost(), origin, ...json }, quotaJson);
+      expect(res.status, origin).toBe(403);
+      expect(res.body).toBe("");
+    }
+    for (const [k, v] of [["sec-fetch-mode", "no-cors"], ["sec-fetch-site", "same-origin"]] as const) {
+      const res = await request("POST", "/statusline", { host: goodHost(), [k]: v, ...json }, quotaJson);
+      expect(res.status, k).toBe(403);
+    }
+  });
+
+  it("cannot be bypassed with encoded or doubled paths", async () => {
+    for (const path of ["/%73tatusline?src=cockpit", "/STATUSLINE", "//statusline", "/statusline/"]) {
+      const res = await request("POST", path, { host: goodHost(), origin: "http://evil.com", ...json }, quotaJson);
+      expect(res.status === 403 || res.status === 404, path).toBe(true);
+      expect(res.body, path).not.toContain("Cockpit");
+    }
+  });
+
+  it("answers preflight requests without CORS approval", async () => {
+    const res = await request("OPTIONS", "/statusline", { host: goodHost(), origin: "http://evil.com", "access-control-request-method": "POST" });
+    expect(res.headers["access-control-allow-origin"]).toBeUndefined();
+    expect(res.headers["access-control-allow-methods"]).toBeUndefined();
+  });
+
+  it("refuses bodies that are not declared as JSON and oversized bodies", async () => {
+    expect((await request("POST", "/statusline", { host: goodHost(), "content-type": "text/plain" }, quotaJson)).status).toBe(415);
+    expect((await request("POST", "/statusline", { host: goodHost(), "content-type": "application/x-www-form-urlencoded" }, "a=1")).status).toBe(415);
+    const big = JSON.stringify({ pad: "x".repeat(200 * 1024) });
+    const res = await request("POST", "/statusline", { host: goodHost(), ...json }, big);
+    expect(res.status).toBe(413);
+    expect(res.body).toBe("");
+  });
+});

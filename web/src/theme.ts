@@ -28,6 +28,9 @@ export interface Palette {
   diffDelBg: string;
   diffDelText: string;
   chipInk: string;
+  quotaOk: string;
+  quotaWarn: string;
+  quotaHot: string;
   a1: string;
   a2: string;
   a3: string;
@@ -69,6 +72,9 @@ export const PALETTES: Record<ThemeName, Palette> = {
     diffDelBg: "#7a2936",
     diffDelText: "#ffe3e7",
     chipInk: "#161514",
+    quotaOk: "#4eba65",
+    quotaWarn: "#f59e3d",
+    quotaHot: "#ff6b80",
     a1: "#b8c26a",
     a2: "#7aa9ff",
     a3: "#5dcf7a",
@@ -106,6 +112,9 @@ export const PALETTES: Record<ThemeName, Palette> = {
     diffDelBg: "#ffa8b4",
     diffDelText: "#42090f",
     chipInk: "#ffffff",
+    quotaOk: "#236a2c",
+    quotaWarn: "#9a4a00",
+    quotaHot: "#ab2b3f",
     a1: "#56600a",
     a2: "#1d4ed8",
     a3: "#166534",
@@ -120,7 +129,7 @@ export const PALETTES: Record<ThemeName, Palette> = {
 type Key = keyof Palette;
 
 const SURFACES: Key[] = ["bg", "panel", "panel2", "cardHover"];
-const INK: Key[] = ["text", "dim", "accent", "run", "wait", "queued", "done", "fail", "unk", "bash", "path", "num", "code"];
+const INK: Key[] = ["text", "dim", "accent", "run", "wait", "queued", "done", "fail", "unk", "bash", "path", "num", "code", "quotaOk", "quotaWarn", "quotaHot"];
 const AGENTS: Key[] = ["a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8"];
 
 export const TEXT_BG_PAIRS: ReadonlyArray<readonly [Key, Key]> = [

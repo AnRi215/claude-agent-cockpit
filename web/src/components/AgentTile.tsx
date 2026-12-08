@@ -8,6 +8,7 @@ import { PinIcon } from "./PinIcon";
 import { Runtime } from "./Runtime";
 import { RoleChip, StatusLine } from "./StatusBadge";
 import { StreamView } from "./StreamView";
+import { UsageAmount } from "./Usage";
 
 interface Props {
   agent: AgentView;
@@ -81,6 +82,7 @@ export const AgentTile = memo(function AgentTile({ agent, pinned, expanded, leav
                 <span className="sub-part">{part}</span>
               </Fragment>
             ))}
+            <UsageAmount usage={agent.usage} />
             <span className="sub-part sub-time">
               <Runtime agent={agent} offset={offset} />
             </span>

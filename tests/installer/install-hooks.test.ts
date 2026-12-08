@@ -327,3 +327,114 @@ describe("port from .env", () => {
     expect(runWithEnv("COCKPIT_PORT=47a1\n").code).toBe(1);
   });
 });
+
+describe("statusline mode", () => {
+  const command = (port: number) =>
+    `curl -s -m 1 -X POST -H 'Content-Type: application/json' --data-binary @- 'http://127.0.0.1:${port}/statusline?src=cockpit' || true`;
+
+  it("prints the snippet without --target and writes nothing", () => {
+    const before = fs.readdirSync(projectDir);
+    const r = run(["--statusline", "--port", "4795"]);
+    expect(r.code).toBe(0);
+    const start = r.out.indexOf("{");
+    const end = r.out.indexOf("\n}\n", start) + 2;
+    expect(JSON.parse(r.out.slice(start, end))).toEqual({ statusLine: { type: "command", command: command(4795) } });
+    expect(r.out).toContain("VS-Code-Erweiterung");
+    expect(fs.readdirSync(projectDir)).toEqual(before);
+  });
+
+  it("documents the mode in the German help", () => {
+    const r = run(["--help"]);
+    expect(r.out).toContain("--statusline");
+    expect(r.out).toContain("4 fremde Statuszeile");
+  });
+
+  it("dry run shows a diff and leaves the file byte-identical", () => {
+    const file = copyFixture("foreign-hooks.json");
+    const before = fs.readFileSync(file);
+    const r = run(["--statusline", "--target", file]);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain('+  "statusLine": {');
+    expect(r.out).toContain("Trockenlauf");
+    expect(fs.readFileSync(file).equals(before)).toBe(true);
+    expect(backups(file)).toEqual([]);
+  });
+
+  it("--apply adds only statusLine, keeps hooks and everything else, and makes a backup", () => {
+    const file = copyFixture("foreign-hooks.json");
+    const original = JSON.parse(fs.readFileSync(file, "utf8"));
+    const r = run(["--statusline", "--target", file, "--port", "4790", "--apply"]);
+    expect(r.code).toBe(0);
+    const data = JSON.parse(fs.readFileSync(file, "utf8"));
+    expect(data.statusLine).toEqual({ type: "command", command: command(4790) });
+    const { statusLine: _s, ...rest } = data;
+    expect(rest).toEqual(original);
+    expect(backups(file)).toHaveLength(1);
+    expect(countOurs(data)).toEqual(countOurs(original));
+  });
+
+  it("a second --apply changes nothing, a port change replaces our entry", () => {
+    const file = copyFixture("empty.json");
+    run(["--statusline", "--target", file, "--apply"]);
+    const again = run(["--statusline", "--target", file, "--apply"]);
+    expect(again.out).toContain("bereits eingetragen");
+    expect(backups(file)).toHaveLength(1);
+    run(["--statusline", "--target", file, "--port", "4799", "--apply"]);
+    expect(JSON.parse(fs.readFileSync(file, "utf8")).statusLine.command).toBe(command(4799));
+  });
+
+  it("never overwrites a foreign status line (exit 4) and leaves the file unchanged", () => {
+    const file = path.join(projectDir, "settings.local.json");
+    const text = JSON.stringify({ statusLine: { type: "command", command: "~/.claude/my-status.sh", padding: 1 } }, null, 2) + "\n";
+    fs.writeFileSync(file, text);
+    for (const args of [["--statusline", "--target", file], ["--statusline", "--target", file, "--apply"]]) {
+      const r = run(args);
+      expect(r.code).toBe(4);
+      expect(r.err).toContain("fremde Statuszeile");
+    }
+    expect(fs.readFileSync(file, "utf8")).toBe(text);
+    expect(backups(file)).toEqual([]);
+  });
+
+  it("--uninstall removes only our status line and keeps the hooks", () => {
+    const file = copyFixture("foreign-hooks.json");
+    const original = JSON.parse(fs.readFileSync(file, "utf8"));
+    run(["--target", file, "--apply"]);
+    const withHooks = JSON.parse(fs.readFileSync(file, "utf8"));
+    run(["--statusline", "--target", file, "--apply"]);
+    const r = run(["--statusline", "--target", file, "--uninstall", "--apply"]);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("Cockpit-Statuszeile entfernt");
+    const data = JSON.parse(fs.readFileSync(file, "utf8"));
+    expect(data).toEqual(withHooks);
+    expect(stripOurs(data)).toEqual(original);
+  });
+
+  it("--uninstall leaves a foreign status line alone", () => {
+    const file = path.join(projectDir, "settings.local.json");
+    const text = JSON.stringify({ statusLine: { type: "command", command: "echo mine" } }, null, 2) + "\n";
+    fs.writeFileSync(file, text);
+    const r = run(["--statusline", "--target", file, "--uninstall", "--apply"]);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("Nichts zu entfernen");
+    expect(fs.readFileSync(file, "utf8")).toBe(text);
+  });
+
+  it("hook --uninstall does not touch our status line", () => {
+    const file = copyFixture("empty.json");
+    run(["--target", file, "--apply"]);
+    run(["--statusline", "--target", file, "--apply"]);
+    run(["--target", file, "--uninstall", "--apply"]);
+    const data = JSON.parse(fs.readFileSync(file, "utf8"));
+    expect(data.hooks).toBeUndefined();
+    expect(data.statusLine.command).toBe(command(4790));
+  });
+
+  it("refuses the global settings file without the flag (exit 3)", () => {
+    const file = path.join(fakeHome, ".claude", "settings.json");
+    fs.writeFileSync(file, "{}\n");
+    const r = run(["--statusline", "--target", file, "--apply"]);
+    expect(r.code).toBe(3);
+    expect(fs.readFileSync(file, "utf8")).toBe("{}\n");
+  });
+});

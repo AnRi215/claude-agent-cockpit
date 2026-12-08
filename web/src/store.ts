@@ -4,6 +4,7 @@ import type {
   AgentView,
   BatchEvent,
   HelloEvent,
+  QuotaEvent,
   SessionsEvent,
   SessionSummary,
   SnapshotEvent,
@@ -11,6 +12,7 @@ import type {
   StreamLine
 } from "../../shared/protocol";
 import { FINISH_HOLD_MS, LEAVE_MS, isActiveStatus } from "./layout";
+import { sameUsage } from "./quota";
 
 export const FLUSH_INTERVAL_MS = 100;
 const MASTER_MAX_LINES = 400;
@@ -32,6 +34,7 @@ export interface CockpitState {
   manualKey: string | null;
   project: string | null;
   loaded: boolean;
+  quota: QuotaEvent | null;
 }
 
 export interface CockpitStats {
@@ -60,6 +63,7 @@ let summary: SessionSummary | null = null;
 let master: AgentView | null = null;
 let loaded = false;
 let clockOffset = 0;
+let quota: QuotaEvent | null = null;
 const agentMap = new Map<string, AgentView>();
 const finishedAt = new Map<string, number>();
 
@@ -92,7 +96,8 @@ function build(v: number): CockpitState {
     clockOffset,
     manualKey,
     project,
-    loaded
+    loaded,
+    quota
   };
 }
 
@@ -148,6 +153,10 @@ function sameMeta(a: AgentMeta, b: AgentMeta): boolean {
   const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
   for (const k of keys) {
     if (k === "lines") continue;
+    if (k === "usage") {
+      if (!sameUsage(a.usage, b.usage)) return false;
+      continue;
+    }
     if ((a as unknown as Record<string, unknown>)[k] !== (b as unknown as Record<string, unknown>)[k]) return false;
   }
   return true;
@@ -195,6 +204,11 @@ function resetSession(): void {
 function onHello(data: HelloEvent): void {
   hello = data;
   clockOffset = data.serverTime - Date.now();
+  quota = data.quota ?? null;
+}
+
+function onQuota(data: QuotaEvent | null): void {
+  quota = data;
 }
 
 function onSessions(data: SessionsEvent): void {
@@ -264,7 +278,8 @@ function connect(key: string | null): void {
     hello: onHello as (data: never) => void,
     sessions: onSessions as (data: never) => void,
     snapshot: onSnapshot as (data: never) => void,
-    batch: onBatch as (data: never) => void
+    batch: onBatch as (data: never) => void,
+    quota: onQuota as (data: never) => void
   };
   for (const name of Object.keys(handlers)) {
     stream.addEventListener(name, (ev) => {

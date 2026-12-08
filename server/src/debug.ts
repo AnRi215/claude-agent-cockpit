@@ -18,6 +18,9 @@ export class Debug {
   ignoredJournalLines = 0;
   hookEvents: Record<string, number> = {};
   hookRejected: Record<string, number> = {};
+  statuslineReceived = 0;
+  statuslineWithQuota = 0;
+  statuslineRejected: Record<string, number> = {};
   finishSources: Record<string, number> = {};
   errors: Record<string, number> = {};
   lastScanAt: number | null = null;
@@ -47,6 +50,15 @@ export class Debug {
     bump(this.hookRejected, reason);
   }
 
+  statusline(withQuota: boolean): void {
+    this.statuslineReceived += 1;
+    if (withQuota) this.statuslineWithQuota += 1;
+  }
+
+  statuslineReject(reason: string): void {
+    bump(this.statuslineRejected, reason);
+  }
+
   resumed(): void {
     this.resumedAgents += 1;
   }
@@ -73,6 +85,9 @@ export class Debug {
       ignoredJournalLines: this.ignoredJournalLines,
       hookEvents: { ...this.hookEvents },
       hookRejected: { ...this.hookRejected },
+      statuslineReceived: this.statuslineReceived,
+      statuslineWithQuota: this.statuslineWithQuota,
+      statuslineRejected: { ...this.statuslineRejected },
       finishSources: { ...this.finishSources },
       errors: { ...this.errors },
       lastScanAt: this.lastScanAt,
