@@ -157,6 +157,8 @@ export class PetEngine {
   private falls = 0;
   private grab: Grab | null = null;
   private swallow = false;
+  /** Pointer of a feed drag (token or bowl) from down to up, whatever the feeder says at the end. */
+  private feedPointer: number | null = null;
   private lastHover = 0;
   private feed: Feeder | null = null;
   private feedClosed: (() => void) | null = null;
@@ -164,10 +166,12 @@ export class PetEngine {
   private drawRaf = 0;
   private readonly onDown = (e: PointerEvent) => {
     if (e.button !== 0 || !e.isPrimary || this.leaving || this.grab || !this.running || document.documentElement.classList.contains("dragging")) return;
+    if (this.feedPointer !== null && !this.feed?.busy()) this.endFeedDrag();
     if (this.feed?.down(e.clientX, e.clientY, e.pointerId)) {
       e.preventDefault();
       e.stopPropagation();
       this.swallow = true;
+      this.feedPointer = e.pointerId;
       document.documentElement.classList.remove("pet-grab");
       document.documentElement.classList.add("pet-grabbing");
       if (this.still) this.onDirty();
@@ -222,11 +226,14 @@ export class PetEngine {
   private readonly onUp = (e: PointerEvent) => {
     const g = this.grab;
     if (!g || e.pointerId !== g.pointer) {
-      if (!this.feed?.up(e.clientX, e.clientY, e.pointerId)) return;
+      // The feeder may have dropped the drag already (bowl closed meanwhile): still end ours.
+      const fed = this.feed?.up(e.clientX, e.clientY, e.pointerId) === true;
+      if (!fed && e.pointerId !== this.feedPointer) return;
+      this.feedPointer = null;
       document.documentElement.classList.remove("pet-grabbing");
       if (this.still) this.onDirty();
       window.setTimeout(() => {
-        this.swallow = false;
+        if (this.feedPointer === null && !this.grab) this.swallow = false;
       }, 60);
       return;
     }
@@ -246,7 +253,7 @@ export class PetEngine {
     if (document.hidden) {
       this.pause();
       this.feed?.cancel();
-      document.documentElement.classList.remove("pet-grabbing");
+      this.endFeedDrag();
     } else if (this.running) this.schedule();
   };
 
@@ -326,6 +333,7 @@ export class PetEngine {
   private drop(): void {
     this.grab = null;
     this.swallow = false;
+    this.feedPointer = null;
     document.documentElement.classList.remove("pet-grab", "pet-grabbing");
     delete this.canvas.dataset.grab;
     for (const a of this.actors.values()) {
@@ -404,7 +412,9 @@ export class PetEngine {
     if (onClosed) this.feedClosed = onClosed;
     if (!open) {
       this.feed?.close();
-      document.documentElement.classList.remove("pet-grabbing");
+      // A drag still in progress keeps swallowing until its pointerup ends it (see onUp).
+      if (this.feedPointer === null) this.endFeedDrag();
+      else document.documentElement.classList.remove("pet-grabbing");
     } else if (this.running && !this.leaving) {
       if (!this.feed) this.feed = new Feeder(this.feedHost());
       this.feed.open();
@@ -414,6 +424,12 @@ export class PetEngine {
       }
     }
     this.onDirty();
+  }
+
+  private endFeedDrag(): void {
+    this.feedPointer = null;
+    document.documentElement.classList.remove("pet-grabbing");
+    if (!this.grab) this.swallow = false;
   }
 
   private endFeed(): void {
