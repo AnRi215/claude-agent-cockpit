@@ -53,6 +53,9 @@ Claude Code can fan out work to subagents, teams and workflows with dozens of pa
 | **Many sessions** | Switch between projects and sessions; by default the newest active one is shown. |
 | **Light and dark** | Follows the system, or toggle with `c`. Full-screen mode `f` for a second monitor. |
 | **Keyboard first** | Everything works with the keyboard; press `h` for help. English and German UI. |
+| **Token usage** | Tokens per agent and per session, with a breakdown tooltip (input, output, cache). Counted from the full transcript, also for long sessions. |
+| **Account quota** | 5-hour and weekly limit as progress bars (green below 70 %, orange 70-84 %, red from 85 %). Optional, see [account quota](#optional-account-quota). |
+| **Clawds** | Small pixel pets walk along the columns (toggle with `p`). Press `y` or the feed button to open a bowl of tokens and drag them onto the Clawds; after five they are full and go home. |
 | **Export** | Press `e` to save the current session as text. |
 
 ![Workflow with 16 agents](docs/screenshots/workflow16-1920x1080.png)
@@ -78,7 +81,7 @@ Download [`Agent-Cockpit-win-x64.exe`](https://github.com/AnRi215/claude-agent-c
 
 The exe is not code-signed, so SmartScreen may show *"Windows protected your PC"*: click **More info → Run anyway**.
 
-A console window shows the address and the transcript folder, and your default browser opens the dashboard. Close the window or press `Ctrl+C` to stop. Logs: `%LOCALAPPDATA%\Agent Cockpit\cockpit.log`.
+It opens its own app window (no console, no browser tab). Closing the window stops the server. A second launch brings the open window to the front. Window size and position, zoom and the cockpit settings are remembered. The window needs the Microsoft Edge WebView2 runtime, which is preinstalled on Windows 10 and 11; if it is missing, install it from [developer.microsoft.com/microsoft-edge/webview2](https://developer.microsoft.com/microsoft-edge/webview2/). Logs and app data: `%LOCALAPPDATA%\Agent Cockpit` (log: `cockpit.log`).
 
 ### Docker
 
@@ -136,6 +139,21 @@ node hooks/install-hooks.mjs --target path/to/project/.claude/settings.local.jso
 ```
 
 The hooks post to `http://127.0.0.1:4790/hook` with a 2 s timeout and `onFailure: "continue"`, so Claude Code keeps working normally when the cockpit is not running.
+
+## Optional: account quota
+
+The 5-hour and weekly limit bars come from the Claude Code status line. The installer adds a `statusLine` entry that posts the status data to `http://127.0.0.1:4790/statusline?src=cockpit` with `curl` and shows the cockpit's reply as the status line. It never overwrites a status line you already have (exit code 4) and changes nothing without `--apply`; per-project installation is recommended.
+
+```sh
+node hooks/install-hooks.mjs --statusline --target path/to/project/.claude/settings.local.json            # dry run with diff
+node hooks/install-hooks.mjs --statusline --target path/to/project/.claude/settings.local.json --apply    # install (with backup)
+node hooks/install-hooks.mjs --statusline --target path/to/project/.claude/settings.local.json --uninstall --apply
+```
+
+- Only Claude Code in the terminal runs status lines, not the VS Code extension.
+- Only Claude.ai Pro, Max and Ultra plans report rate limits. Without them the cockpit shows token numbers only.
+- The cockpit reads no OAuth tokens and makes no outgoing connections. Quota values stay in memory and are never logged.
+- If the cockpit is not running, the status line stays empty and Claude Code works normally.
 
 ## Security and privacy
 

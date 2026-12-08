@@ -7,6 +7,7 @@ Lokales, rein lesendes Dashboard, das im Browser zeigt, was Claude-Code-Agents g
 - Liest nur die Transcripts unter `~/.claude/projects` (read-only gemountet). Keine Datenbank, keine Cloud, keine Telemetrie.
 - Schickt nichts an Claude Code. Kein Eingabefeld, keine Steuerung.
 - Läuft ohne Hooks (Scanner pollt jede Sekunde). Hooks sind optional und machen die Anzeige nur schneller.
+- Zeigt den Token-Verbrauch je Agent und Session; mit der optionalen Statuszeile auch das Kontingent (5 Stunden, Woche).
 
 ## Voraussetzungen
 
@@ -86,11 +87,13 @@ Sicherheit gegenüber Docker: Es gibt keine Container-Härtung (kein schreibgesc
 Fertige Datei: `Agent-Cockpit-win-x64.exe` unter [Releases](https://github.com/AnRi215/claude-agent-cockpit/releases/latest). Enthält Node und die Oberfläche, braucht weder Docker noch Node.
 
 1. Exe herunterladen und per Doppelklick starten. Die Datei ist nicht signiert: SmartScreen zeigt beim ersten Start „Der Computer wurde durch Windows geschützt“ → „Weitere Informationen“ → „Trotzdem ausführen“.
-2. Es öffnet sich ein Konsolenfenster mit Adresse und Transcript-Ordner, dazu der Standardbrowser mit **http://127.0.0.1:4790**.
-3. Fenster schließen oder Strg+C beendet das Cockpit. Läuft auf dem Port schon ein Cockpit, öffnet ein weiterer Start nur den Browser.
-4. Transcripts: `%USERPROFILE%\.claude\projects` (oder `%CLAUDE_CONFIG_DIR%\projects`, falls gesetzt).
-5. Anderer Port: in `cmd` `set COCKPIT_PORT=4791` und danach die Exe aus demselben Fenster starten.
-6. Log und entpackte Oberfläche: `%LOCALAPPDATA%\Agent Cockpit`. Deinstallieren: Exe und diesen Ordner löschen.
+2. Es öffnet sich ein eigenes Fenster „Agent Cockpit“, ohne Konsole und ohne Browser-Tab. Bis der Server bereit ist, steht dort „Starte Cockpit …“; scheitert der Start, zeigt das Fenster den Fehler.
+3. Fenster schließen beendet das Cockpit und den Server, den die App gestartet hat. Läuft auf dem Port schon ein Cockpit, zeigt das Fenster dieses an. Ein zweiter Start holt das offene Fenster nach vorne.
+4. Fenstergröße und -position, Zoom und die Einstellungen im Cockpit bleiben erhalten.
+5. Das Fenster braucht die Laufzeit Microsoft Edge WebView2. Sie ist unter Windows 10 und 11 vorinstalliert; fehlt sie, zeigt die App einen Hinweis. Download: [developer.microsoft.com/microsoft-edge/webview2](https://developer.microsoft.com/microsoft-edge/webview2/).
+6. Transcripts: `%USERPROFILE%\.claude\projects` (oder `%CLAUDE_CONFIG_DIR%\projects`, falls gesetzt).
+7. Anderer Port: in `cmd` `set COCKPIT_PORT=4791` und danach die Exe aus demselben Fenster starten.
+8. Log, entpackter Server und Fensterdaten: `%LOCALAPPDATA%\Agent Cockpit` (Log: `cockpit.log`). Deinstallieren: Exe und diesen Ordner löschen.
 
 Selbst bauen (auf macOS oder Windows, Node 22.12 oder neuer): `npm ci && npm run package:win`. Ergebnis: `dist/win/Agent-Cockpit-win-x64.exe`. Das Skript lädt die zur laufenden Node-Version passende offizielle `node.exe` von nodejs.org, prüft deren SHA-256, setzt Icon und Versionsinfo und bettet Server und Oberfläche als Single Executable Application ein.
 
@@ -147,6 +150,23 @@ Eingetragen werden HTTP-Hooks (`type: "http"`, Timeout 2 s, `onFailure: "continu
 
 Globale Installation (`~/.claude/settings.json`) verweigert der Installer, außer mit `--i-know-this-is-global`.
 
+## Kontingent-Balken aktivieren (optional)
+
+Die Balken für das 5-Stunden- und das Wochenlimit stammen aus der Statuszeile von Claude Code. Der Installer trägt dafür `statusLine` mit einem `curl`-Einzeiler ein, der die Statuszeilen-Daten an `http://127.0.0.1:4790/statusline?src=cockpit` schickt und die Antwort des Cockpits als Statuszeile zeigt. Wie bei den Hooks ändert er ohne `--apply` nichts; empfohlen ist die Installation pro Projekt.
+
+```sh
+node hooks/install-hooks.mjs --statusline                                                                         # nur Snippet zeigen
+node hooks/install-hooks.mjs --statusline --target ~/Projekte/mein-projekt/.claude/settings.local.json            # Trockenlauf mit Diff
+node hooks/install-hooks.mjs --statusline --target ~/Projekte/mein-projekt/.claude/settings.local.json --apply    # eintragen, mit Sicherung
+node hooks/install-hooks.mjs --statusline --target ~/Projekte/mein-projekt/.claude/settings.local.json --uninstall --apply   # wieder entfernen
+```
+
+- Eine schon vorhandene fremde Statuszeile überschreibt der Installer nie (Exit-Code 4). `--uninstall` entfernt nur die eigene.
+- Nur Claude Code im Terminal führt die Statuszeile aus, die VS-Code-Erweiterung nicht.
+- Limit-Daten liefern nur Claude.ai-Pläne Pro, Max und Ultra. Ohne sie zeigt das Cockpit nur die Token-Zahlen.
+- Farben der Balken: grün unter 70 %, orange 70 bis 84 %, rot ab 85 %.
+- Das Cockpit liest keine OAuth-Tokens und baut keine Verbindungen nach außen auf. Die Werte liegen nur im Speicher und stehen nie im Log. Läuft das Cockpit nicht, bleibt die Zeile leer; Claude Code arbeitet normal weiter.
+
 ## Diagnose
 
 ```sh
@@ -190,6 +210,10 @@ Szenarien: `single`, `team`, `workflow16`, `workflow150`, `chaos`. Optionen: `--
 - Angeheftete Spalten umsortieren: etwa eine Drittelsekunde irgendwo auf die Spalte drücken, dann ziehen und loslassen; Escape bricht ab. Mit Tastatur: Spalte fokussieren, Alt+←/→.
 - Hintergrund-Tasks sind nie Spalten. Laufende stehen als TASK-Reiter am rechten Rand, beendete als TASK-Karte unten. Ein Klick zeigt Befehl, Status, Dauer und den startenden Agent. Die Ausgabe eines Tasks wird nicht gelesen.
 - Shortcuts: `a` Nur aktive, `z` Alle zuklappen, `1` Master minimieren/wiederherstellen, `m` Animationen aus (automatisch aus bei reduzierter Bewegung), `c` Farbe Auto/dunkel/hell (Auto folgt dem System und wechselt mit ihm; Standard), `v` Modus (Standard, 2 oder 3 Zeilen), `e` Export, `f` Vollbild (ohne Kopfzeile und Master, für einen zweiten Monitor; Escape beendet), `p` Pets an/aus, `y` Clawds füttern (Napf mit Tokens; Tokens auf ein Pet ziehen, nach fünf ist es satt; Escape schließt), `h` Hilfe (Rollen, Agent-Farben, Status, Shortcuts). In der Kopfzeile stehen nur `c`, `v`, `f`, `y` und `h`; die übrigen Tasten (`a`, `z`, `1`, `m`, `e`, `p`) wirken trotzdem und stehen in der Hilfe.
+- Token-Verbrauch: Je Agent und je Session werden die Tokens angezeigt; ein Tooltip zeigt die Aufteilung (Eingabe, Ausgabe, Cache). Gezählt wird aus dem vollständigen Transcript, auch bei langen Sessions.
+- Kontingent: 5-Stunden- und Wochenlimit als Fortschrittsbalken, nur mit eingetragener Statuszeile (siehe oben).
+- Clawds füttern: `y` oder der Knopf „füttern“ öffnet einen verschiebbaren Napf mit Tokens. Die Clawds (die Pets, an/aus mit `p`) laufen heran; Tokens per Ziehen auf ein Clawd legen, nach fünf ist es satt und geht nach Hause. `y` oder Escape schließt den Napf.
+- Fokusring: erscheint nur bei Tastaturbedienung, nicht nach Mausklicks.
 - Sprache: Deutsch, wenn die Browsersprache mit `de` beginnt, sonst Englisch; umschaltbar mit `DE | EN` in der Hilfe, gespeichert in `cockpit.lang`.
 - Der Zähler „Fehler“ in der Kopfzeile zählt gescheiterte Agents und gescheiterte Hintergrund-Tasks.
 - Alles ist per Tastatur bedienbar (Tab, Enter, Leertaste).
@@ -207,6 +231,7 @@ Szenarien: `single`, `team`, `workflow16`, `workflow150`, `chaos`. Optionen: `--
 
 ```sh
 node hooks/install-hooks.mjs --target <projekt>/.claude/settings.local.json --uninstall --apply   # falls Hooks installiert
+node hooks/install-hooks.mjs --statusline --target <projekt>/.claude/settings.local.json --uninstall --apply   # falls Statuszeile installiert
 docker compose down --rmi local --volumes
 rm -rf sim-data tmp node_modules dist
 ```
