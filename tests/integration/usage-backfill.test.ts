@@ -1,4 +1,4 @@
-import { truncateSync } from "node:fs";
+import { renameSync, truncateSync, unlinkSync, writeFileSync } from "node:fs";
 import { rm, truncate, utimes } from "node:fs/promises";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { loadConfig, type Config } from "../../server/src/config.js";
@@ -148,6 +148,40 @@ describe("usage backfill", () => {
     let calls = 0;
     const res = await scanHeadUsage(file, size, () => {
       if (calls++ === 0) truncateSync(file, 10);
+      return false;
+    });
+    expect(res).toBeUndefined();
+  });
+
+  it("scanHeadUsage aborts when the file is replaced by a rename rotation mid-scan", async () => {
+    const file = masterPath(root, "proj", "S1");
+    // More than two 1-MiB read chunks, so the rotation happens between chunks.
+    const lines = pairs(5000);
+    await writeLines(file, lines);
+    const size = lines.length * lineLen(lines);
+    expect(size).toBeGreaterThan(2 * 1024 * 1024);
+    expect(await scanHeadUsage(file, size, () => false)).toMatchObject({ total: { output: 5000 * 50 } });
+    let calls = 0;
+    const res = await scanHeadUsage(file, size, () => {
+      if (calls++ === 1) {
+        // Rotate: move the open file away and put a same-sized new file at the path.
+        renameSync(file, file + ".old");
+        writeFileSync(file, lines.join("\n") + "\n");
+      }
+      return false;
+    });
+    expect(calls).toBeGreaterThan(1);
+    expect(res).toBeUndefined();
+  });
+
+  it("scanHeadUsage aborts when the file is removed mid-scan", async () => {
+    const file = masterPath(root, "proj", "S1");
+    const lines = pairs(5000);
+    await writeLines(file, lines);
+    const size = lines.length * lineLen(lines);
+    let calls = 0;
+    const res = await scanHeadUsage(file, size, () => {
+      if (calls++ === 1) unlinkSync(file);
       return false;
     });
     expect(res).toBeUndefined();
