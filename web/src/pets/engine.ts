@@ -1,6 +1,8 @@
 import type { AgentView } from "../../../shared/protocol";
 import { agentColorIndex } from "../format";
 import { PALETTES } from "../theme";
+import { Feeder, type FeedHost } from "./feed";
+import { FEED_FRAMES, feedPose } from "./feed-sprites";
 import { MIN_HOLD_MS, TRANSITION_MS, emoteFor, pickRest, REST_ANIM, settle, toolStartEmote, type Held, type RestPose } from "./behaviour";
 import { FLOOR, carry, clipLedge, dropBody, hitTest, parseTranslate, sameBox, stepFlight, stepSwing, throwVelocity, type Body, type Box, type Ledge, type Sample, type Swing } from "./physics";
 import { SCREEN, hashSeed, mulberry32, nextPlan, paceFor, type Anchor, type Pattern, type PlanRefs, type Rng, type Side, type Step } from "./scheduler";
@@ -156,8 +158,22 @@ export class PetEngine {
   private grab: Grab | null = null;
   private swallow = false;
   private lastHover = 0;
+  private feed: Feeder | null = null;
+  private feedClosed: (() => void) | null = null;
+  private fade = 1;
+  private drawRaf = 0;
   private readonly onDown = (e: PointerEvent) => {
-    if (e.button !== 0 || !e.isPrimary || this.leaving || this.still || this.grab || !this.running || document.documentElement.classList.contains("dragging")) return;
+    if (e.button !== 0 || !e.isPrimary || this.leaving || this.grab || !this.running || document.documentElement.classList.contains("dragging")) return;
+    if (this.feed?.down(e.clientX, e.clientY, e.pointerId)) {
+      e.preventDefault();
+      e.stopPropagation();
+      this.swallow = true;
+      document.documentElement.classList.remove("pet-grab");
+      document.documentElement.classList.add("pet-grabbing");
+      if (this.still) this.onDirty();
+      return;
+    }
+    if (this.still) return;
     const a = this.hit(e.clientX, e.clientY);
     if (!a) return;
     e.preventDefault();
@@ -190,13 +206,30 @@ export class PetEngine {
       e.preventDefault();
       return;
     }
-    if (e.timeStamp - this.lastHover < HOVER_MS || this.still || this.leaving) return;
+    const feed = this.feed;
+    if (feed?.busy()) {
+      if (feed.move(e.clientX, e.clientY, e.pointerId)) {
+        e.preventDefault();
+        if (this.still) this.redraw();
+      }
+      return;
+    }
+    if (e.timeStamp - this.lastHover < HOVER_MS || this.leaving) return;
     this.lastHover = e.timeStamp;
-    document.documentElement.classList.toggle("pet-grab", this.hit(e.clientX, e.clientY) !== null);
+    const over = feed?.hover(e.clientX, e.clientY) === true || (!this.still && this.hit(e.clientX, e.clientY) !== null);
+    document.documentElement.classList.toggle("pet-grab", over);
   };
   private readonly onUp = (e: PointerEvent) => {
     const g = this.grab;
-    if (!g || e.pointerId !== g.pointer) return;
+    if (!g || e.pointerId !== g.pointer) {
+      if (!this.feed?.up(e.clientX, e.clientY, e.pointerId)) return;
+      document.documentElement.classList.remove("pet-grabbing");
+      if (this.still) this.onDirty();
+      window.setTimeout(() => {
+        this.swallow = false;
+      }, 60);
+      return;
+    }
     g.samples.push({ x: e.clientX, y: e.clientY, t: e.timeStamp });
     this.release(e.timeStamp);
     window.setTimeout(() => {
@@ -210,8 +243,11 @@ export class PetEngine {
     e.stopPropagation();
   };
   private readonly onVisibility = () => {
-    if (document.hidden) this.pause();
-    else if (this.running) this.schedule();
+    if (document.hidden) {
+      this.pause();
+      this.feed?.cancel();
+      document.documentElement.classList.remove("pet-grabbing");
+    } else if (this.running) this.schedule();
   };
 
   constructor(canvas: HTMLCanvasElement) {
@@ -253,6 +289,7 @@ export class PetEngine {
     document.removeEventListener("pointerup", this.onUp, true);
     document.removeEventListener("pointercancel", this.onUp, true);
     document.removeEventListener("click", this.onClick, true);
+    this.endFeed();
     this.drop();
     this.actors.clear();
     this.sprites.clear();
@@ -362,7 +399,67 @@ export class PetEngine {
     a.rest = null;
   }
 
+  /* Opens or closes the bowl. onClosed runs when the bowl closes by itself (every Clawd is full). */
+  setFeed(open: boolean, onClosed?: () => void): void {
+    if (onClosed) this.feedClosed = onClosed;
+    if (!open) {
+      this.feed?.close();
+      document.documentElement.classList.remove("pet-grabbing");
+    } else if (this.running && !this.leaving) {
+      if (!this.feed) this.feed = new Feeder(this.feedHost());
+      this.feed.open();
+      for (const a of this.actors.values()) {
+        const step = a.plan[a.stepIndex];
+        if (!a.visible && !a.retired && step?.kind === "hidden") a.stepT = Math.max(a.stepT, step.ms - 300 - a.rng() * 600);
+      }
+    }
+    this.onDirty();
+  }
+
+  private endFeed(): void {
+    if (!this.feed) return;
+    this.feed = null;
+    for (const key of ["feed", "bowl", "fed", "token"]) delete this.canvas.dataset[key];
+  }
+
+  private feedHost(): FeedHost {
+    return {
+      pets: () => this.actors.values(),
+      ledges: () => this.ledges,
+      rect: (ref) => this.rect(ref),
+      view: () => ({ w: this.vw, h: this.vh }),
+      master: () => this.master,
+      still: () => this.still,
+      light: () => document.documentElement.classList.contains("theme-light"),
+      ink: () => PALETTES[document.documentElement.classList.contains("theme-light") ? "light" : "dark"].text,
+      now: () => performance.now(),
+      home: (pet) => {
+        const r = pet.master ? this.master : (this.tiles.get(pet.id) ?? null);
+        if (!r) return null;
+        return { x: r.left + r.width * (0.58 + (hashSeed(pet.id) % 100) / 400), y: r.top + TILE_INSET, ref: pet.master ? "master" : `tile:${pet.id}` };
+      },
+      release: (pet, rest) => {
+        const a = this.actors.get(pet.id);
+        if (!a) return;
+        this.replan(a);
+        if (rest && !a.retired) a.plan.unshift({ kind: "stay", ms: Math.round(6000 + a.rng() * 3000), pose: "sit" });
+      },
+      sprite: (key, grid, tint) => this.sprite(key, grid, tint),
+      clip: (ref) => (this.lane && ref && this.laned.has(ref) ? this.lane : null),
+      closed: () => this.feedClosed?.()
+    };
+  }
+
+  private redraw(): void {
+    if (this.drawRaf) return;
+    this.drawRaf = requestAnimationFrame(() => {
+      this.drawRaf = 0;
+      this.draw();
+    });
+  }
+
   leave(done: () => void): void {
+    this.endFeed();
     this.drop();
     if (!this.running || this.still || reducedMotion() || document.hidden) {
       done();
@@ -401,6 +498,8 @@ export class PetEngine {
   }
 
   private pause(): void {
+    if (this.drawRaf) cancelAnimationFrame(this.drawRaf);
+    this.drawRaf = 0;
     if (this.raf) cancelAnimationFrame(this.raf);
     if (this.timer) window.clearTimeout(this.timer);
     this.raf = 0;
@@ -410,7 +509,10 @@ export class PetEngine {
   private schedule(): void {
     this.pause();
     if (!this.running || document.hidden) return;
-    if (this.still) this.timer = window.setTimeout(() => this.tick(performance.now()), STILL_MS);
+    if (this.still) {
+      const wake = this.feed?.wake() ?? null;
+      this.timer = window.setTimeout(() => this.tick(performance.now()), wake === null ? STILL_MS : Math.min(STILL_MS, wake));
+    }
     else
       this.timer = window.setTimeout(() => {
         this.timer = 0;
@@ -421,7 +523,8 @@ export class PetEngine {
   private tick(t: number): void {
     this.raf = 0;
     this.timer = 0;
-    const dt = Math.max(0, Math.min(64, t - this.lastFrame));
+    const real = Math.max(0, Math.min(2000, t - this.lastFrame));
+    const dt = Math.min(64, real);
     this.lastFrame = t;
     const due = this.still || t - this.lastGeom >= GEOM_MS;
     if (due) {
@@ -437,6 +540,8 @@ export class PetEngine {
       this.measure(t);
     }
     if (due && !this.leaving) this.sync();
+    const feed = this.leaving ? null : this.feed;
+    feed?.update(this.still ? real : dt);
     if (this.leaving) {
       if (this.still || this.exit(dt)) {
         const done = this.leaving.done;
@@ -447,10 +552,16 @@ export class PetEngine {
         done();
         return;
       }
-    } else if (this.still) this.pose();
-    else for (const a of this.actors.values()) this.advance(a, dt);
+    } else if (this.still) {
+      this.pose();
+      feed?.settleStill();
+    } else for (const a of this.actors.values()) this.advance(a, dt);
     this.draw();
     if (tracked) this.report();
+    if (feed) {
+      feed.report(this.canvas.dataset);
+      if (feed.finished()) this.endFeed();
+    }
     this.schedule();
   }
 
@@ -992,6 +1103,7 @@ export class PetEngine {
       }
       a.gesture = null;
     }
+    if (this.feed?.drive(a, dt)) return;
     let left = dt;
     for (let guard = 0; guard < 4; guard += 1) {
       const step = a.plan[a.stepIndex];
@@ -1224,9 +1336,9 @@ export class PetEngine {
 
   private effect(ctx: CanvasRenderingContext2D, id: EffectId, tint: Tint, x: number, y: number, alpha: number, scale: number): void {
     const img = this.sprite(`fx:${id}`, EFFECTS[id], tint);
-    ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+    ctx.globalAlpha = this.fade * Math.max(0, Math.min(1, alpha));
     ctx.drawImage(img, Math.round(x), Math.round(y), img.width * scale, img.height * scale);
-    ctx.globalAlpha = 1;
+    ctx.globalAlpha = this.fade;
   }
 
   private animFor(a: Actor): AnimId {
@@ -1247,9 +1359,14 @@ export class PetEngine {
     ctx.imageSmoothingEnabled = false;
     let shown = 0;
     const lane = this.lane;
+    const feed = this.feed;
+    feed?.paintBehind(ctx);
     for (const a of this.actors.values()) {
       if (!a.visible) continue;
       shown += 1;
+      this.fade = feed ? feed.alpha(a) : 1;
+      if (this.fade <= 0) continue;
+      ctx.globalAlpha = this.fade;
       const clipped = lane !== null && !a.air && a.attachRef !== null && this.laned.has(a.attachRef);
       if (clipped && lane) {
         ctx.save();
@@ -1259,23 +1376,27 @@ export class PetEngine {
       }
       this.paint(ctx, a);
       if (clipped) ctx.restore();
+      this.fade = 1;
+      ctx.globalAlpha = 1;
     }
+    feed?.paintFront(ctx);
     const visible = String(shown);
     if (this.canvas.dataset.visible !== visible) this.canvas.dataset.visible = visible;
   }
 
   private paint(ctx: CanvasRenderingContext2D, a: Actor): void {
-    const anim = this.animFor(a);
+    const fed = this.feed?.frame(a) ?? null;
+    const anim = fed ? "idle" : this.animFor(a);
     const pace = paceFor(a.mood);
     const slow = anim === "idle" || anim === "sit" || anim === "thinking" || anim === "sleeping" || anim === "tapping" || anim === "watch" || anim === "yawn" || anim === "lean" || anim === "scratch" || anim === "slump";
     const gesture = a.gesture !== null;
     const frameMs = gesture ? 170 : a.moving ? Math.max(90, pace.frameMs * 0.7) : slow ? 320 : anim === "conduct" ? Math.max(150, pace.frameMs) : pace.frameMs;
-    const frames = PET_FRAMES[anim];
+    const frames = fed ? FEED_FRAMES[fed.anim] : PET_FRAMES[anim];
     const beat = Math.floor(a.animT / frameMs);
-    const index = anim === "bow" || anim === "dispatch" ? Math.min(frames.length - 1, beat) : beat % frames.length;
+    const index = fed ? fed.index : anim === "bow" || anim === "dispatch" ? Math.min(frames.length - 1, beat) : beat % frames.length;
     const grid = frames[index] ?? frames[0];
     if (!grid) return;
-    const img = this.sprite(`${anim}:${index}`, grid, a.tint);
+    const img = this.sprite(fed ? `feed:${fed.anim}:${index}` : `${anim}:${index}`, grid, a.tint);
     const s = a.scale;
     const air = a.air;
     const x = Math.round(a.x);
@@ -1296,13 +1417,13 @@ export class PetEngine {
     }
     ctx.scale(a.facing, 1);
     ctx.drawImage(img, ox, oy, a.w, a.h);
-    const poseSpec = POSES[ANIM_SPEC[anim][index]?.[0] ?? "stand"];
+    const poseSpec = POSES[fed ? feedPose(fed.anim, index) : (ANIM_SPEC[anim][index]?.[0] ?? "stand")];
     const hand = poseSpec.armRight === null ? null : poseSpec.armRight + poseSpec.drop;
     const held = (id: PropId, gx: number, gy: number) => {
       const pimg = this.sprite(`prop:${id}`, PROPS[id], a.tint);
       ctx.drawImage(pimg, ox + gx * s, oy + gy * s, pimg.width * s, pimg.height * s);
     };
-    if (hand !== null && a.side === "top") {
+    if (hand !== null && a.side === "top" && !fed) {
       if (air && a.master) held("batonUp", 16, hand - 3);
       if (air && a.whoosh > 0) {
         const dash = this.sprite("fx:dash", EFFECTS.dash, a.tint);
@@ -1337,6 +1458,11 @@ export class PetEngine {
     }
     if (air || a.landing || a.side !== "top" || a.sink > 3) return;
     const top = y - a.h - a.lift;
+    this.feed?.paintOver(ctx, a, x, y);
+    if (fed) {
+      if (a.flash > 0 && !a.gesture) this.effect(ctx, "bang", a.tint, x - s, top - 11 * (s / 2), Math.min(1, a.flash / 250), s);
+      return;
+    }
     const t = a.animT;
     const f = s / 2;
     const emote = a.gesture || a.moving ? null : emoteFor(a.mood.state, a.rest);

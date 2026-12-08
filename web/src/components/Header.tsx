@@ -1,6 +1,7 @@
 import type { SessionSummary } from "../../../shared/protocol";
 import { agoText, formatClock, relativeTime } from "../format";
 import { useLang, useT, type Lang } from "../i18n";
+import { FeedToggle } from "../pets/Pets";
 import type { ColorMode } from "../theme";
 import { useTick } from "../ticker";
 
@@ -163,6 +164,7 @@ export function Header({ sessions, allSessions, projectKey, manualKey, effective
           </button>
         ) : null}
         {toggle("fullscreen", "f", t("header.fullscreenLabel"), t("header.fullscreenLabel"), t("header.fullscreen"))}
+        <FeedToggle />
         <button type="button" className="key" data-key="h" data-testid="help-toggle" aria-label={t("header.helpLabel")} aria-haspopup="dialog" aria-expanded={helpOpen} aria-keyshortcuts="h ?" title={t("header.keyHint", { label: t("header.helpLabel"), key: "h" })} onClick={onHelp}>
           {t("header.help")}
         </button>
