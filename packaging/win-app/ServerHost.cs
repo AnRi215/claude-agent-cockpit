@@ -35,7 +35,11 @@ internal sealed class ServerHost : IDisposable
   private readonly Queue<string> output = new();
   private IntPtr job = IntPtr.Zero;
   private Process? process;
+  private TaskCompletionSource? exitSignal;
   private bool stopping;
+  // True while StartAsync waits for the first healthy answer. An exit in that window is reported
+  // through StartAsync's result, not through UnexpectedExit, and the Process is not disposed under it.
+  private bool launching;
 
   public event Action<string>? UnexpectedExit;
 
@@ -47,6 +51,30 @@ internal sealed class ServerHost : IDisposable
   public bool Owned => process != null;
 
   public async Task<ServerResult> StartAsync()
+  {
+    try
+    {
+      return await StartCoreAsync();
+    }
+    catch (Exception error)
+    {
+      HostLog.Write($"start-error {error.GetType().Name}");
+      try
+      {
+        Stop();
+      }
+      catch
+      {
+      }
+      return new ServerResult(ServerKind.Failed, $"{error.GetType().Name}: {error.Message}{Environment.NewLine}{Environment.NewLine}{FailureDetail()}");
+    }
+    finally
+    {
+      lock (gate) launching = false;
+    }
+  }
+
+  private async Task<ServerResult> StartCoreAsync()
   {
     Stop();
     stopping = false;
@@ -72,10 +100,13 @@ internal sealed class ServerHost : IDisposable
       return new ServerResult(ServerKind.Failed, $"{error.GetType().Name}: {error.Message}");
     }
 
+    var logStart = LogLength();
+    var exited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
     Process started;
+    lock (gate) launching = true;
     try
     {
-      started = Launch(exe);
+      started = Launch(exe, exited);
     }
     catch (Exception error)
     {
@@ -87,24 +118,97 @@ internal sealed class ServerHost : IDisposable
     var deadline = DateTime.UtcNow.AddSeconds(60);
     while (DateTime.UtcNow < deadline)
     {
-      if (started.HasExited)
-      {
-        var code = started.ExitCode;
-        ForgetProcess();
-        HostLog.Write($"server exited-early {code}");
-        var tail = FailureDetail();
-        return tail.Contains("EADDRINUSE", StringComparison.Ordinal) ? new ServerResult(ServerKind.PortBusy) : new ServerResult(ServerKind.Failed, tail);
-      }
+      if (exited.Task.IsCompleted || HasExited(started)) return await EarlyExitAsync(started, logStart);
       if (await HealthyAsync())
       {
+        bool died;
+        lock (gate)
+        {
+          launching = false;
+          died = exited.Task.IsCompleted;
+        }
+        if (died)
+        {
+          // Ours is gone, yet a cockpit answers: another instance won the port.
+          await EarlyExitAsync(started, logStart);
+          return new ServerResult(ServerKind.External);
+        }
         _ = Task.Run(CleanOldVersions);
         return new ServerResult(ServerKind.Started);
       }
-      await Task.Delay(250);
+      await Task.WhenAny(exited.Task, Task.Delay(250));
     }
     Stop();
     HostLog.Write("server timeout");
     return new ServerResult(ServerKind.Failed, FailureDetail());
+  }
+
+  private static bool HasExited(Process p)
+  {
+    try
+    {
+      return p.HasExited;
+    }
+    catch
+    {
+      // Disposed (window closed meanwhile) or no longer accessible: treat as gone.
+      return true;
+    }
+  }
+
+  private async Task<ServerResult> EarlyExitAsync(Process started, long logStart)
+  {
+    bool stopped;
+    lock (gate) stopped = stopping;
+    var code = SafeExitCode(started);
+    if (!stopped)
+    {
+      // Let the redirected output drain so the dialog shows the server's last lines.
+      using var drain = new CancellationTokenSource(2000);
+      try
+      {
+        await started.WaitForExitAsync(drain.Token);
+      }
+      catch
+      {
+      }
+    }
+    ForgetProcess(started);
+    HostLog.Write($"server exited-early {code}");
+    if (stopped) return new ServerResult(ServerKind.Failed, FailureDetail());
+    return NewLogText(logStart).Contains("\"code\":\"EADDRINUSE\"", StringComparison.Ordinal)
+      ? new ServerResult(ServerKind.PortBusy)
+      : new ServerResult(ServerKind.Failed, FailureDetail());
+  }
+
+  private long LogLength()
+  {
+    try
+    {
+      var info = new FileInfo(settings.LogFile);
+      return info.Exists ? info.Length : 0;
+    }
+    catch
+    {
+      return 0;
+    }
+  }
+
+  /* What the server wrote to its log since launch (from the start if the log was rotated meanwhile). */
+  private string NewLogText(long from)
+  {
+    try
+    {
+      using var stream = new FileStream(settings.LogFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+      var start = stream.Length < from ? 0 : from;
+      stream.Seek(Math.Max(start, stream.Length - 65536), SeekOrigin.Begin);
+      using var reader = new StreamReader(stream, Encoding.UTF8);
+      return reader.ReadToEnd();
+    }
+    catch
+    {
+      return "";
+    }
   }
 
   public async Task<bool> HealthyAsync()
@@ -190,7 +294,7 @@ internal sealed class ServerHost : IDisposable
     }
   }
 
-  private Process Launch(string exe)
+  private Process Launch(string exe, TaskCompletionSource exited)
   {
     lock (output) output.Clear();
     var info = new ProcessStartInfo(exe)
@@ -234,6 +338,7 @@ internal sealed class ServerHost : IDisposable
     {
       job = created;
       process = started;
+      exitSignal = exited;
     }
     return started;
   }
@@ -265,15 +370,15 @@ internal sealed class ServerHost : IDisposable
 
   private void OnExited(Process exited)
   {
-    bool expected;
     lock (gate)
     {
       if (!ReferenceEquals(process, exited)) return;
-      expected = stopping;
+      exitSignal?.TrySetResult();
+      // During start the waiting StartAsync owns the outcome and disposes the process itself.
+      if (stopping || launching) return;
     }
-    if (expected) return;
     HostLog.Write($"server exited {SafeExitCode(exited)}");
-    ForgetProcess();
+    ForgetProcess(exited);
     UnexpectedExit?.Invoke(FailureDetail());
   }
 
@@ -289,14 +394,16 @@ internal sealed class ServerHost : IDisposable
     }
   }
 
-  private void ForgetProcess()
+  private void ForgetProcess(Process? only = null)
   {
     lock (gate)
     {
+      if (only != null && !ReferenceEquals(process, only)) return;
       if (job != IntPtr.Zero) NativeMethods.CloseHandle(job);
       job = IntPtr.Zero;
       process?.Dispose();
       process = null;
+      exitSignal = null;
     }
   }
 
