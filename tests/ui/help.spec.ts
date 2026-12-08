@@ -71,7 +71,7 @@ test.describe("help overlay", () => {
     const keys = overlay.locator('[data-testid="help-keys"]');
     for (const k of ["a", "z", "1", "m", "c", "v", "e", "f", "h", "?", "p", "Esc"]) await expect(keys.locator("kbd", { hasText: new RegExp(`^${k.replace("?", "\\?")}$`) })).toHaveCount(1);
     for (const status of ["Arbeitet…", "Wartet…", "Fertig", "Fehlgeschlagen"]) await expect(overlay).toContainText(status);
-    await expect(overlay.locator(".help-h")).toHaveText(["Rollen und Farben", "Status", "Textstrom", "Bedienung", "Shortcuts"]);
+    await expect(overlay.locator(".help-h")).toHaveText(["Rollen und Farben", "Status", "Textstrom", "Bedienung", "Token und Kontingent", "Shortcuts"]);
     await expect(overlay.locator('[data-testid="help-fail"] dt')).toHaveText("✕Fehler");
     await expect(overlay.locator('[data-testid="help-fail"] dd')).toContainText("Tasks");
     await expect(overlay.locator('[data-testid="help-view-note"]')).toHaveText("v wirkt nur, wenn nicht alle Agents nebeneinander passen.");

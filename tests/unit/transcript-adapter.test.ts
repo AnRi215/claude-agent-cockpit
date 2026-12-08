@@ -10,6 +10,7 @@ import {
   parseBackgroundAck,
   parseTaskNotification,
   parseTranscriptLine,
+  parseUsage,
   projectNameFrom,
   summarizeTool
 } from "../../server/src/transcript-adapter.js";
@@ -410,5 +411,48 @@ describe("background tasks", () => {
     });
     expect(parseTaskNotification(mk("<status>killed</status>"))).toMatchObject({ status: "failed", failed: true });
     expect(parseTaskNotification(mk("<status>completed</status><summary>" + "y".repeat(500) + "</summary>"))?.summary?.length).toBe(200);
+  });
+});
+
+describe("token usage", () => {
+  const usageLine = (usage: unknown, id: unknown = "msg_1", content: unknown[] = [{ type: "text", text: "hi" }]) =>
+    J({ type: "assistant", timestamp: "2026-11-30T10:00:00.000Z", message: { id, model: "m1", content, usage } });
+
+  it("emits a usage record with message id for assistant lines", () => {
+    const r = parseTranscriptLine(
+      usageLine({ input_tokens: 12, output_tokens: 340, cache_read_input_tokens: 20000, cache_creation_input_tokens: 1500, service_tier: "standard" })
+    );
+    expect(r.records).toContainEqual({ type: "usage", messageId: "msg_1", usage: { input: 12, output: 340, cacheRead: 20000, cacheWrite: 1500 } });
+  });
+
+  it("defaults missing cache fields to 0 and floors fractions", () => {
+    expect(parseUsage({ id: "msg_2", usage: { input_tokens: 3.7, output_tokens: 1 } })).toEqual({
+      messageId: "msg_2",
+      usage: { input: 3, output: 1, cacheRead: 0, cacheWrite: 0 }
+    });
+  });
+
+  it("ignores lines without usable usage", () => {
+    for (const u of [undefined, null, "x", [], {}, { input_tokens: "5" }, { input_tokens: -1, output_tokens: Number.NaN }]) {
+      const r = parseTranscriptLine(usageLine(u));
+      expect(r.records.some((x) => x.type === "usage"), JSON.stringify(u)).toBe(false);
+    }
+  });
+
+  it("drops negative or non-finite single fields and caps huge values", () => {
+    expect(parseUsage({ usage: { input_tokens: 5, output_tokens: -3, cache_read_input_tokens: Infinity, cache_creation_input_tokens: 1e20 } })).toEqual({
+      usage: { input: 5, output: 0, cacheRead: 0, cacheWrite: 1e12 }
+    });
+  });
+
+  it("omits an invalid message id but keeps the usage", () => {
+    const r = parseUsage({ id: "bad id with spaces", usage: { input_tokens: 1, output_tokens: 2 } });
+    expect(r).toEqual({ usage: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 } });
+    expect(parseUsage({ id: 42, usage: { input_tokens: 1 } })?.messageId).toBeUndefined();
+  });
+
+  it("never reads usage from user lines", () => {
+    const r = parseTranscriptLine(J({ type: "user", message: { role: "user", content: "x", usage: { input_tokens: 9, output_tokens: 9 } } }));
+    expect(r.records.some((x) => x.type === "usage")).toBe(false);
   });
 });

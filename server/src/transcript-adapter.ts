@@ -15,6 +15,8 @@ const MAX_SUBAGENT_DEPTH = 4;
 const BACKGROUND_ACK_ID = /\bwith ID:?\s*([A-Za-z0-9_-]{1,128})\b/i;
 const BACKGROUND_ACK_TASK_ID = /\btask[ _-]?id\s*[:=]?\s*[`"']?([A-Za-z0-9_-]{1,128})/i;
 const NOTIFICATION_SUMMARY_MAX = 200;
+const MAX_TOKENS = 1e12;
+const MESSAGE_ID = /^[A-Za-z0-9_-]{1,200}$/;
 const AGENT_TOOLS: ReadonlySet<string> = new Set(["Agent", "Task"]);
 const BACKGROUND_TOOLS: ReadonlySet<string> = new Set(["Monitor", "Workflow"]);
 
@@ -61,7 +63,15 @@ export type TranscriptRecord =
   | { type: "thinking"; count: number }
   | { type: "line_meta"; ts?: number; cwd?: string; model?: string; agentId?: string }
   | { type: "user_prompt"; text: string }
+  | { type: "usage"; messageId?: string; usage: UsageCounts }
   | { type: "wake" };
+
+export interface UsageCounts {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+}
 
 export interface ParseResult {
   ok: boolean;
@@ -313,6 +323,28 @@ function extractText(content: unknown): string {
   return "";
 }
 
+function tokenCount(v: unknown): number | undefined {
+  if (typeof v !== "number" || !Number.isFinite(v) || v < 0) return undefined;
+  return Math.min(Math.floor(v), MAX_TOKENS);
+}
+
+export function parseUsage(message: unknown): { messageId?: string; usage: UsageCounts } | null {
+  if (!isObj(message)) return null;
+  const u = message["usage"];
+  if (!isObj(u)) return null;
+  const input = tokenCount(u["input_tokens"]);
+  const output = tokenCount(u["output_tokens"]);
+  if (input === undefined && output === undefined) return null;
+  const usage: UsageCounts = {
+    input: input ?? 0,
+    output: output ?? 0,
+    cacheRead: tokenCount(u["cache_read_input_tokens"]) ?? 0,
+    cacheWrite: tokenCount(u["cache_creation_input_tokens"]) ?? 0
+  };
+  const id = str(message["id"]);
+  return id && MESSAGE_ID.test(id) ? { messageId: id, usage } : { usage };
+}
+
 function parseTs(v: unknown): number | undefined {
   if (typeof v === "string") {
     const t = Date.parse(v);
@@ -383,6 +415,8 @@ export function parseTranscriptLine(line: string, ctx: ParseContext = {}): Parse
 
   const content = message["content"];
   if (type === "assistant") {
+    const usage = parseUsage(message);
+    if (usage) records.push({ type: "usage", ...usage });
     if (typeof content === "string") {
       if (content.length > 0) records.push({ type: "text", role: "assistant", text: cap(content) });
     } else if (Array.isArray(content)) {

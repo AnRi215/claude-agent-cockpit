@@ -8,6 +8,7 @@ const EVENTS = ["SubagentStart", "SubagentStop", "PreToolUse", "PostToolUse", "S
 const NO_MATCHER = new Set(["Stop"]);
 const MARKER_PATH = "/hook";
 const MARKER_SEARCH = "?src=cockpit";
+const STATUSLINE_MARKER = "/statusline?src=cockpit";
 const DEFAULT_PORT = 4790;
 const TIMEOUT_SECONDS = 2;
 
@@ -26,6 +27,10 @@ Aufruf:
   node hooks/install-hooks.mjs --target <datei> --apply        Hooks eintragen (mit Sicherung)
   node hooks/install-hooks.mjs --target <datei> --uninstall    Eigene Hooks entfernen (Trockenlauf)
   node hooks/install-hooks.mjs --target <datei> --uninstall --apply
+  node hooks/install-hooks.mjs --statusline                      Statuszeile: Snippet ausgeben, nichts ändern
+  node hooks/install-hooks.mjs --statusline --target <datei>     Statuszeile: Trockenlauf mit Diff
+  node hooks/install-hooks.mjs --statusline --target <datei> --apply
+  node hooks/install-hooks.mjs --statusline --target <datei> --uninstall --apply
 
 Optionen:
   --target <pfad>            Einstellungsdatei, empfohlen <projekt>/.claude/settings.local.json
@@ -33,6 +38,7 @@ Optionen:
   --apply                    Änderung wirklich schreiben (ohne --apply nur Diff)
   --dry-run                  Nur Diff anzeigen (Standard bei --target)
   --uninstall                Entfernt genau die Einträge des Cockpits
+  --statusline               Statt der Hooks die Statuszeile eintragen (Kontingent-Balken im Cockpit)
   --i-know-this-is-global    Erlaubt Dateien in ~/.claude (nicht empfohlen)
   --help                     Diese Hilfe
 
@@ -41,19 +47,27 @@ Verhalten:
   Fremde Hooks und andere Einstellungen bleiben unverändert. Vor dem Schreiben entsteht eine
   Sicherung <datei>.cockpit-backup-<JJJJMMTT-HHMMSS>. Es wird nichts aus dem Netz geladen.
 
+Statuszeile (--statusline):
+  Trägt "statusLine" mit einem curl-Einzeiler ein, der die Statuszeilen-Daten von Claude Code an
+  /statusline?src=cockpit schickt und die Antwort des Cockpits als Statuszeile zeigt. Läuft das
+  Cockpit nicht, bleibt die Zeile leer; Claude Code arbeitet normal weiter. Eine fremde, schon
+  vorhandene Statuszeile wird nie überschrieben (Exit-Code 4). --uninstall entfernt nur die eigene.
+  Nur Claude Code im Terminal führt die Statuszeile aus, die VS-Code-Erweiterung nicht.
+
 Exit-Codes:
   0 in Ordnung oder keine Änderung, 1 falsche Verwendung, 2 Datei nicht lesbar oder ungültig,
-  3 globale Datei ohne --i-know-this-is-global verweigert.
+  3 globale Datei ohne --i-know-this-is-global verweigert, 4 fremde Statuszeile vorhanden.
 `;
 
 function parseArgs(argv) {
-  const opts = { target: null, port: null, apply: false, dryRun: false, uninstall: false, global: false, help: false };
+  const opts = { target: null, port: null, apply: false, dryRun: false, uninstall: false, global: false, help: false, statusline: false };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--help" || arg === "-h") opts.help = true;
     else if (arg === "--apply") opts.apply = true;
     else if (arg === "--dry-run") opts.dryRun = true;
     else if (arg === "--uninstall") opts.uninstall = true;
+    else if (arg === "--statusline") opts.statusline = true;
     else if (arg === "--i-know-this-is-global") opts.global = true;
     else if (arg === "--target" || arg === "--port") {
       const value = argv[i + 1];
@@ -111,6 +125,40 @@ function desiredHook(port) {
 function desiredGroup(event, port) {
   const hooks = [desiredHook(port)];
   return NO_MATCHER.has(event) ? { hooks } : { matcher: "*", hooks };
+}
+
+function statuslineCommand(port) {
+  return `curl -s -m 1 -X POST -H 'Content-Type: application/json' --data-binary @- 'http://127.0.0.1:${port}${STATUSLINE_MARKER}' || true`;
+}
+
+function desiredStatusline(port) {
+  return { type: "command", command: statuslineCommand(port) };
+}
+
+function isOurStatusline(value) {
+  return isObject(value) && typeof value.command === "string" && value.command.includes(STATUSLINE_MARKER);
+}
+
+function installStatusline(data, port) {
+  const wanted = desiredStatusline(port);
+  const current = data.statusLine;
+  if (current !== undefined && current !== null) {
+    if (!isOurStatusline(current)) {
+      throw new ExitError(
+        4,
+        'Verweigert: In dieser Datei steht bereits eine fremde Statuszeile ("statusLine"). Sie wird nicht überschrieben. Es wurde nichts geändert.\nWer die Cockpit-Statuszeile will, entfernt die vorhandene zuerst selbst oder nimmt eine andere Einstellungsdatei.'
+      );
+    }
+    if (sameJson(current, wanted)) return false;
+  }
+  data.statusLine = wanted;
+  return true;
+}
+
+function uninstallStatusline(data) {
+  if (!isOurStatusline(data.statusLine)) return false;
+  delete data.statusLine;
+  return true;
 }
 
 function isObject(value) {
@@ -383,6 +431,29 @@ Entfernen:
 Alle Optionen: node hooks/install-hooks.mjs --help`);
 }
 
+function printStatuslineSnippet(port) {
+  const snippet = JSON.stringify({ statusLine: desiredStatusline(port) }, null, 2);
+  console.log(`Agent Cockpit - Statuszeile (es wurde nichts geändert)
+
+Die Statuszeile ist optional. Mit ihr zeigt das Cockpit das Abo-Kontingent (5-Stunden- und Wochenfenster)
+als Balken. Claude Code schickt die Statuszeilen-Daten per curl an das Cockpit auf Port ${port}; es geht
+nichts ins Internet. Läuft das Cockpit nicht, bleibt die Statuszeile leer.
+
+${snippet}
+
+Hinweise:
+  Nur Claude Code im Terminal führt die Statuszeile aus, die VS-Code-Erweiterung nicht.
+  Kontingent-Werte liefert Claude Code nur für Claude.ai-Abos (Pro/Max) und erst nach der ersten Antwort.
+  Unter Windows läuft die Statuszeile über Git Bash, curl ist dort vorhanden.
+
+Automatisch eintragen (erst Trockenlauf mit Diff, dann schreiben):
+  node hooks/install-hooks.mjs --statusline --target <projekt>/.claude/settings.local.json --port ${port}
+  node hooks/install-hooks.mjs --statusline --target <projekt>/.claude/settings.local.json --port ${port} --apply
+
+Entfernen:
+  node hooks/install-hooks.mjs --statusline --target <projekt>/.claude/settings.local.json --uninstall --apply`);
+}
+
 function readTarget(file) {
   let stat;
   try {
@@ -432,7 +503,8 @@ function run(argv) {
   const port = resolvePort(opts);
   if (opts.target === null) {
     if (opts.apply || opts.uninstall) throw new ExitError(1, "Fehler: --apply und --uninstall brauchen --target <pfad>. Ohne --target wird nie geschrieben.");
-    printSnippet(port);
+    if (opts.statusline) printStatuslineSnippet(port);
+    else printSnippet(port);
     return 0;
   }
 
@@ -465,11 +537,16 @@ function run(argv) {
   }
 
   let changed;
-  if (opts.uninstall) changed = uninstallFrom(data);
+  if (opts.statusline) changed = opts.uninstall ? uninstallStatusline(data) : installStatusline(data, port);
+  else if (opts.uninstall) changed = uninstallFrom(data);
   else changed = installInto(data, port);
 
   if (!changed) {
-    console.log(opts.uninstall ? "Nichts zu entfernen: keine Cockpit-Hooks gefunden. Es wurde nichts geändert." : `Cockpit-Hooks sind bereits installiert (Port ${port}). Es wurde nichts geändert.`);
+    if (opts.statusline) {
+      console.log(opts.uninstall ? "Nichts zu entfernen: keine Cockpit-Statuszeile gefunden. Es wurde nichts geändert." : `Cockpit-Statuszeile ist bereits eingetragen (Port ${port}). Es wurde nichts geändert.`);
+    } else {
+      console.log(opts.uninstall ? "Nichts zu entfernen: keine Cockpit-Hooks gefunden. Es wurde nichts geändert." : `Cockpit-Hooks sind bereits installiert (Port ${port}). Es wurde nichts geändert.`);
+    }
     return 0;
   }
 
@@ -494,6 +571,15 @@ function run(argv) {
     console.log("\nKeine Sicherung nötig, die Datei existierte nicht.");
   }
   writeAtomic(file, newText, mode);
+  if (opts.statusline) {
+    console.log(opts.uninstall ? `Cockpit-Statuszeile entfernt aus ${file}.` : `Cockpit-Statuszeile eingetragen in ${file}.`);
+    if (!opts.uninstall) {
+      console.log("\nHinweis: Nur Claude Code im Terminal führt die Statuszeile aus, die VS-Code-Erweiterung nicht.");
+      console.log("Kontingent-Werte gibt es nur für Claude.ai-Abos (Pro/Max) und erst nach der ersten Antwort.");
+      console.log(`Prüfen, ob Daten ankommen: curl -s http://127.0.0.1:${port}/api/debug (statuslineReceived)`);
+    }
+    return 0;
+  }
   console.log(opts.uninstall ? `Cockpit-Hooks entfernt aus ${file}.` : `Cockpit-Hooks eingetragen in ${file}.`);
   if (!opts.uninstall) {
     console.log("\nHinweis: Eine laufende Claude-Code-Session übernimmt die Änderung in der Regel automatisch.");

@@ -24,6 +24,13 @@ export type FinishSource =
   | "hook-stop"
   | "hook-session-end";
 
+export interface TokenUsage {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+}
+
 export interface AgentMeta {
   id: string;
   sessionKey: string;
@@ -49,6 +56,7 @@ export interface AgentMeta {
   toolCount: number;
   lineCount: number;
   truncatedHead: boolean;
+  usage?: TokenUsage;
 }
 
 export interface AgentView extends AgentMeta {
@@ -78,6 +86,7 @@ export interface SessionSummary {
   masterStatus: AgentStatus;
   agentCount: number;
   counts: StatusCounts;
+  usage?: TokenUsage;
 }
 
 export interface SessionDetail {
@@ -94,11 +103,23 @@ export interface SourceState {
   path: string;
 }
 
+export interface QuotaWindow {
+  usedPct: number;
+  resetsAt: number;
+}
+
+export interface QuotaEvent {
+  fiveHour?: QuotaWindow;
+  sevenDay?: QuotaWindow;
+  receivedAt: number;
+}
+
 export interface HelloEvent {
   serverTime: number;
   version: string;
   maxLinesPerAgent: number;
   thresholds: { runningMs: number; waitingMs: number; unknownMs: number };
+  quota?: QuotaEvent | null;
 }
 
 export interface SessionsEvent {
@@ -126,8 +147,9 @@ export interface BatchEvent {
   sessionRemoved?: boolean;
 }
 
-export type ServerEventName = "hello" | "sessions" | "snapshot" | "batch";
+export type ServerEventName = "hello" | "sessions" | "snapshot" | "batch" | "quota";
 
 export const HOOK_PATH = "/hook";
 export const HOOK_MARKER_QUERY = "src=cockpit";
+export const STATUSLINE_PATH = "/statusline";
 export const DEFAULT_PORT = 4790;

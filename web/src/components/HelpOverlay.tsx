@@ -38,6 +38,14 @@ function sample(text: string): ReadonlyArray<{ line: StreamLine; state?: ToolSta
   ];
 }
 
+const QUOTA_SAMPLES: ReadonlyArray<{ level: "ok" | "warn" | "hot"; pct: number; text: TextKey }> = [
+  { level: "ok", pct: 42, text: "help.quota.ok" },
+  { level: "warn", pct: 76, text: "help.quota.warn" },
+  { level: "hot", pct: 91, text: "help.quota.hot" }
+];
+
+const STATUSLINE_COMMAND = "node hooks/install-hooks.mjs --statusline --target <project>/.claude/settings.local.json --apply";
+
 const SWATCHES = Array.from({ length: AGENT_COLOR_COUNT }, (_, i) => agentColorIndex(i + 1));
 
 const FOCUSABLE = 'button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
@@ -264,6 +272,34 @@ export function HelpOverlay({ onClose }: { onClose: () => void }) {
             <p className="help-note" data-testid="help-auto">
               <span className="help-auto">{t("header.auto")}</span>: {t("help.auto")}
             </p>
+          </Section>
+
+          <Section title={t("help.quota")} wide>
+            <div className="help-quota" data-testid="help-quota">
+              <p className="help-note">{t("help.quota.tokens")}</p>
+              <p className="help-note">{t("help.quota.bars")}</p>
+              <dl className="help-list help-quota-list">
+                {QUOTA_SAMPLES.map((q) => (
+                  <div key={q.level} className="help-row">
+                    <dt>
+                      <span className={`quota quota-${q.level}`} aria-hidden="true">
+                        <span className="quota-label">5h</span>
+                        <span className="quota-bar">
+                          <span className="quota-fill" style={{ width: `${q.pct}%` }} />
+                        </span>
+                        <span className="quota-pct">{q.pct}&thinsp;%</span>
+                      </span>
+                    </dt>
+                    <dd>{t(q.text)}</dd>
+                  </div>
+                ))}
+              </dl>
+              <p className="help-note">{t("help.quota.setup")}</p>
+              <code className="help-cmd" translate="no">
+                {STATUSLINE_COMMAND}
+              </code>
+              <p className="help-note">{t("help.quota.stale")}</p>
+            </div>
           </Section>
 
           <Section title={t("help.keys")} wide>

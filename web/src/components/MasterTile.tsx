@@ -7,6 +7,7 @@ import { motionOff } from "../transition";
 import { ActionRow } from "./ActionRow";
 import { RoleChip, StatusLine } from "./StatusBadge";
 import { StreamView } from "./StreamView";
+import { UsageAmount } from "./Usage";
 
 const EASE = "cubic-bezier(0.2, 0, 0, 1)";
 
@@ -95,6 +96,7 @@ export function MasterTile({ master, summary, width, flash = false, minimized = 
               </span>
             ) : null}
             {master ? <span className="sub-part">{t("master.toolCalls", { n: master.toolCount })}</span> : null}
+            {master ? <UsageAmount usage={master.usage} className="sub-usage-master" /> : null}
           </div>
         </div>
         {onToggle ? (

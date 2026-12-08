@@ -27,6 +27,9 @@
   --diff-del-bg: #7a2936;
   --diff-del-text: #ffe3e7;
   --chip-ink: #161514;
+  --quota-ok: #4eba65;
+  --quota-warn: #f59e3d;
+  --quota-hot: #ff6b80;
   --a-1: #b8c26a;
   --a-2: #7aa9ff;
   --a-3: #5dcf7a;
@@ -278,6 +281,80 @@ html[data-input="pointer"] :focus-visible {
 }
 
 .last-event {
+  color: var(--dim);
+}
+
+.header .usage {
+  display: flex;
+  align-items: center;
+  gap: 1.4ch;
+  font-variant-numeric: tabular-nums;
+}
+
+.usage-total {
+  color: var(--text);
+}
+
+.usage-total::before {
+  content: "Σ";
+  margin-right: 0.6ch;
+  color: var(--dim);
+}
+
+.usage-empty {
+  color: var(--dim);
+}
+
+.quota {
+  --quota-c: var(--quota-ok);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6ch;
+  transition: opacity 0.2s;
+}
+
+.quota-warn {
+  --quota-c: var(--quota-warn);
+}
+
+.quota-hot {
+  --quota-c: var(--quota-hot);
+}
+
+.quota-label {
+  color: var(--dim);
+}
+
+.quota-bar {
+  position: relative;
+  display: block;
+  width: 44px;
+  height: 8px;
+  border: 1px solid var(--line-strong);
+  background: var(--bg);
+  overflow: hidden;
+}
+
+.quota-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  background: var(--quota-c);
+  transition: width 0.3s ease-out;
+}
+
+.quota-pct {
+  min-width: 4.5ch;
+  text-align: right;
+  color: var(--quota-c);
+}
+
+.usage-stale .quota {
+  opacity: 0.5;
+}
+
+.quota-age {
   color: var(--dim);
 }
 
@@ -937,6 +1014,24 @@ a.key {
   margin-left: auto;
   padding-left: 2ch;
   font-variant-numeric: tabular-nums;
+}
+
+.sub-usage {
+  flex: none;
+  margin-left: auto;
+  padding-left: 2ch;
+  font-variant-numeric: tabular-nums;
+}
+
+.sub-usage + .sub-time {
+  margin-left: 0;
+  padding-left: 0;
+}
+
+.sub-usage + .sub-time::before {
+  content: "·";
+  margin: 0 0.8ch;
+  color: var(--line-strong);
 }
 
 .tile-action {
@@ -2007,6 +2102,23 @@ html.dragging * {
     gap: 6px;
     padding: 0 6px;
     font-size: 12px;
+  }
+
+  .header .usage {
+    gap: 1ch;
+  }
+
+  .quota-bar {
+    width: 30px;
+  }
+
+  .quota-age {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 
   .key,

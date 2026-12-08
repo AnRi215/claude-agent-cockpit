@@ -8,6 +8,7 @@ import type {
 } from "../../shared/protocol.js";
 import { VERSION, type Config } from "./config.js";
 import type { Debug } from "./debug.js";
+import { QuotaStore } from "./quota.js";
 import type { Scanner } from "./scanner.js";
 import { SECURITY_HEADERS } from "./security.js";
 import type { Store } from "./store.js";
@@ -31,6 +32,7 @@ interface Client {
   lastSessionsAt: number;
   lastWriteAt: number;
   closed: boolean;
+  quotaKey: string;
 }
 
 export class StreamHub {
@@ -43,7 +45,8 @@ export class StreamHub {
     private readonly store: Store,
     private readonly scanner: Scanner,
     private readonly debug: Debug,
-    private readonly clock: () => number = Date.now
+    private readonly clock: () => number = Date.now,
+    private readonly quota: QuotaStore = new QuotaStore(clock)
   ) {}
 
   get clientCount(): number {
@@ -78,7 +81,8 @@ export class StreamHub {
       sourceKey: "",
       lastSessionsAt: now,
       lastWriteAt: now,
-      closed: false
+      closed: false,
+      quotaKey: ""
     };
     if (param !== undefined) client.sessionKey = SESSION_PARAM.test(param) ? param : null;
     this.clients.add(client);
@@ -149,8 +153,10 @@ export class StreamHub {
         runningMs: this.config.runningMs,
         waitingMs: this.config.pendingToolMs,
         unknownMs: this.config.unknownMs
-      }
+      },
+      quota: this.quota.current(this.clock())
     };
+    client.quotaKey = JSON.stringify(hello.quota);
     this.write(client, "hello", hello);
   }
 
@@ -205,6 +211,8 @@ export class StreamHub {
     for (const b of drained.batches) byKey.set(b.sessionKey, b);
     const resnap = new Set(drained.resnapshot);
     const sourceKey = JSON.stringify(this.scanner.getSource());
+    const quota = this.quota.current(now);
+    const quotaKey = JSON.stringify(quota);
 
     for (const client of [...this.clients]) {
       if (client.closed) continue;
@@ -232,6 +240,10 @@ export class StreamHub {
       }
 
       if (client.sessionsDirty && now - client.lastSessionsAt >= SESSIONS_MIN_MS) this.sendSessions(client, now);
+      if (client.quotaKey !== quotaKey) {
+        client.quotaKey = quotaKey;
+        this.write(client, "quota", quota);
+      }
       if (!client.closed && now - client.lastWriteAt >= PING_MS) {
         client.raw.write(": ping\n\n");
         client.lastWriteAt = now;

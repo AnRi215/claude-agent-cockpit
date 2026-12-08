@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import http from "node:http";
-import { isSafeCleanTarget, runScenario, writeProbeLine } from "../../simulator/lib.mjs";
+import { isSafeCleanTarget, runScenario, syntheticUsage, writeProbeLine } from "../../simulator/lib.mjs";
 import type { SimSession } from "../../simulator/lib.mjs";
 
 const roots: string[] = [];
@@ -310,5 +310,30 @@ describe("simulator", () => {
       expect(fs.existsSync(path.join(target, session.projectDir, session.sessionId, "subagents", `agent-${id}.jsonl`))).toBe(false);
     }
     expect(received.every((r) => String(r.transcript_path).startsWith("/sim/home/.claude/projects/"))).toBe(true);
+  });
+});
+
+describe("simulator token usage", () => {
+  it("writes plausible usage on every complete assistant line, deterministically", async () => {
+    const { target, result } = await run("team");
+    const session = result.sessions[0]!;
+    const files = [path.join(target, session.projectDir, `${session.sessionId}.jsonl`), ...agentFiles(target, session).transcripts];
+    let seen = 0;
+    for (const file of files) {
+      for (const line of parseAll(file)) {
+        if (line.type !== "assistant") continue;
+        const u = line.message.usage;
+        expect(u, file).toBeDefined();
+        for (const k of ["input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"]) {
+          expect(Number.isInteger(u[k]), k).toBe(true);
+          expect(u[k], k).toBeGreaterThanOrEqual(0);
+        }
+        expect(u.cache_read_input_tokens).toBeGreaterThanOrEqual(9000);
+        expect(u.output_tokens).toBeGreaterThan(0);
+        seen += 1;
+      }
+    }
+    expect(seen).toBeGreaterThan(5);
+    expect(syntheticUsage("msg_0123456789abcdef01234567")).toEqual(syntheticUsage("msg_0123456789abcdef01234567"));
   });
 });

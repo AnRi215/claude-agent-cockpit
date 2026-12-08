@@ -8,7 +8,8 @@ import type {
   SessionDetail,
   SessionSummary,
   StatusCounts,
-  StreamLine
+  StreamLine,
+  TokenUsage
 } from "../../shared/protocol.js";
 import type { Config } from "./config.js";
 import type { Debug } from "./debug.js";
@@ -22,7 +23,8 @@ import {
   type AgentMetaFile,
   type HookPayload,
   type JournalEntry,
-  type TranscriptRecord
+  type TranscriptRecord,
+  type UsageCounts
 } from "./transcript-adapter.js";
 
 export type Target = { kind: "master" } | { kind: "agent"; agentId: string; workflowId?: string | undefined };
@@ -71,6 +73,8 @@ interface AgentState {
   kind?: "task";
   parentId?: string;
   command?: string;
+  usage: TokenUsage;
+  usageIds: Map<string, UsageCounts>;
 }
 
 interface PendingFinish {
@@ -128,6 +132,7 @@ const PENDING_HOOK_TOTAL_CAP = 2000;
 const ORPHAN_KEY_CAP = 200;
 const HOOK_RESET_GRACE_MS = 3000;
 const AGENT_RESUME_GRACE_MS = 2000;
+export const USAGE_IDS_PER_AGENT = 64;
 const REFINISH: ReadonlySet<FinishSource> = new Set<FinishSource>(["handback", "task-notification", "master-tool-result"]);
 const RESUMABLE: ReadonlySet<FinishSource> = new Set<FinishSource>(["handback", "task-notification", "master-tool-result", "hook-subagent-stop", "meta-finished"]);
 
@@ -137,6 +142,21 @@ function taskKey(id: string): string {
 
 function emptyCounts(): StatusCounts {
   return { queued: 0, running: 0, waiting: 0, done: 0, failed: 0, unknown: 0 };
+}
+
+function emptyUsage(): TokenUsage {
+  return { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+}
+
+function addUsage(into: TokenUsage, u: UsageCounts, sign: 1 | -1 = 1): void {
+  into.input = Math.max(0, into.input + sign * u.input);
+  into.output = Math.max(0, into.output + sign * u.output);
+  into.cacheRead = Math.max(0, into.cacheRead + sign * u.cacheRead);
+  into.cacheWrite = Math.max(0, into.cacheWrite + sign * u.cacheWrite);
+}
+
+function hasUsage(u: TokenUsage): boolean {
+  return u.input > 0 || u.output > 0 || u.cacheRead > 0 || u.cacheWrite > 0;
 }
 
 function capMap<V>(map: Map<string, V>): void {
@@ -256,6 +276,8 @@ export class Store {
     a.thinkingCount = 0;
     a.truncatedHead = false;
     a.pendingTools.clear();
+    a.usage = emptyUsage();
+    a.usageIds.clear();
     delete a.currentAction;
     s.dirtyLines.delete(a.id);
     this.resnapshotKeys.add(key);
@@ -317,6 +339,9 @@ export class Store {
           break;
         case "thinking":
           a.thinkingCount += rec.count;
+          break;
+        case "usage":
+          this.countUsage(a, rec.usage, rec.messageId);
           break;
         case "tool_use": {
           a.toolCount += 1;
@@ -551,8 +576,30 @@ export class Store {
       endGuessed: false,
       awaitingBackground: false,
       failed: false,
-      status: "queued"
+      status: "queued",
+      usage: emptyUsage(),
+      usageIds: new Map()
     };
+  }
+
+  private countUsage(a: AgentState, u: UsageCounts, messageId: string | undefined): void {
+    if (a.kind === "task") return;
+    if (messageId === undefined) {
+      addUsage(a.usage, u);
+      return;
+    }
+    const seen = a.usageIds.get(messageId);
+    if (seen) {
+      addUsage(a.usage, seen, -1);
+      a.usageIds.delete(messageId);
+    }
+    addUsage(a.usage, u);
+    a.usageIds.set(messageId, { ...u });
+    while (a.usageIds.size > USAGE_IDS_PER_AGENT) {
+      const first = a.usageIds.keys().next();
+      if (first.done) break;
+      a.usageIds.delete(first.value);
+    }
   }
 
   private agentFor(s: SessionState, id: string, workflowId: string | undefined, seenAt: number): AgentState {
@@ -977,6 +1024,7 @@ export class Store {
     if (a.endedAt !== undefined) m.endedAt = a.endedAt;
     if (a.lastActivityAt !== undefined) m.lastActivityAt = a.lastActivityAt;
     if (a.currentAction) m.currentAction = a.currentAction;
+    if (a.kind !== "task" && hasUsage(a.usage)) m.usage = { ...a.usage };
     return m;
   }
 
@@ -990,9 +1038,11 @@ export class Store {
     let started: number | undefined = s.master.lastActivityAt === undefined ? undefined : s.master.startedAt;
     let anyLive = s.master.status === "running" || s.master.status === "waiting";
     let agentCount = 0;
+    const usage = { ...s.master.usage };
     for (const a of s.agents.values()) {
       if (a.kind === "task") continue;
       agentCount += 1;
+      addUsage(usage, a.usage);
       counts[a.status] += 1;
       if (a.status === "running" || a.status === "waiting") anyLive = true;
       if (a.lastActivityAt !== undefined && (last === undefined || a.lastActivityAt > last)) last = a.lastActivityAt;
@@ -1013,6 +1063,7 @@ export class Store {
     if (started !== undefined) sum.startedAt = started;
     if (last !== undefined) sum.lastActivityAt = last;
     if (s.lastPromptAt !== undefined) sum.lastPromptAt = s.lastPromptAt;
+    if (hasUsage(usage)) sum.usage = usage;
     return sum;
   }
 }

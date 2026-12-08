@@ -36,3 +36,7 @@ export function runScenario(opts: RunScenarioOptions): Promise<RunScenarioResult
 export function writeProbeLine(opts: ProbeOptions): { file: string; writtenAt: number };
 export function isSafeCleanTarget(target: string, cwd?: string): boolean;
 export function cleanTarget(target: string): void;
+export function syntheticUsage(
+  id: string,
+  blocks?: ReadonlyArray<unknown>
+): { input_tokens: number; output_tokens: number; cache_read_input_tokens: number; cache_creation_input_tokens: number; service_tier: string };

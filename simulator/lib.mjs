@@ -202,7 +202,8 @@ class Writer {
 
   assistant(blocks, model, extra) {
     const obj = this.base("assistant", extra);
-    obj.message = { id: `msg_${hex(this.rng, 24)}`, role: "assistant", model, content: blocks, stop_reason: null };
+    const id = `msg_${hex(this.rng, 24)}`;
+    obj.message = { id, role: "assistant", model, content: blocks, stop_reason: null, usage: syntheticUsage(id, blocks) };
     return this.push(obj);
   }
 
@@ -325,6 +326,20 @@ function journalFor(sess, wfDir) {
 
 function journalLine(sess, wfDir, obj) {
   return journalFor(sess, wfDir).raw(JSON.stringify(obj), { whole: true });
+}
+
+export function syntheticUsage(id, blocks = []) {
+  const digits = id.replace(/[^0-9a-f]/g, "");
+  const part = (from, len) => parseInt(digits.slice(from, from + len) || "0", 16);
+  const textChars = blocks.reduce((n, b) => n + (typeof b?.text === "string" ? b.text.length : 0), 0);
+  const tools = blocks.filter((b) => b?.type === "tool_use").length;
+  return {
+    input_tokens: 2 + (part(0, 2) % 40),
+    cache_creation_input_tokens: part(2, 3) % 2400,
+    cache_read_input_tokens: 9000 + (part(5, 4) % 26000),
+    output_tokens: 40 + Math.ceil(textChars / 4) + tools * (60 + (part(9, 2) % 120)),
+    service_tier: "standard"
+  };
 }
 
 async function chaosInject(w, rng, proj, step, features) {
