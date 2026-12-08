@@ -102,4 +102,15 @@ describe("LineTail", () => {
     await appendFile(file, "yyy\nnext\n");
     expect((await t.read()).lines).toEqual(["next"]);
   });
+
+  it("reports the line boundary of a skipped head once, and nothing for small files", async () => {
+    await writeFile(file, "aaaa\nbbbb\ncccc\ndddd\n");
+    const t = new LineTail(file, { initialTailBytes: 10 });
+    const r = await t.read();
+    expect(r.lines).toEqual(["cccc", "dddd"]);
+    expect(r.headEnd).toBe(10);
+    await appendFile(file, "eeee\n");
+    expect((await t.read()).headEnd).toBeUndefined();
+    expect((await new LineTail(file, { initialTailBytes: 1000 }).read()).headEnd).toBeUndefined();
+  });
 });
