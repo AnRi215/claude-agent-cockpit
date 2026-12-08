@@ -31,8 +31,8 @@ test.describe("help overlay", () => {
     const toggle = page.locator(TOGGLE);
     await expect(toggle).toHaveAttribute("data-key", "h");
     await expect(toggle).toHaveText("hilfe");
-    await expect(page.locator("header.header .toggles [data-key]")).toHaveCount(4);
-    expect(await page.locator("header.header .toggles [data-key]").evaluateAll((els) => els.map((e) => e.getAttribute("data-key")))).toEqual(["c", "v", "f", "h"]);
+    await expect(page.locator("header.header .toggles [data-key]")).toHaveCount(5);
+    expect(await page.locator("header.header .toggles [data-key]").evaluateAll((els) => els.map((e) => e.getAttribute("data-key")))).toEqual(["c", "v", "f", "y", "h"]);
     await expect(page.locator('header.header [data-key="v"]')).toHaveText("modus");
     await expect(page.locator('[data-testid="pet-toggle"]')).toHaveCount(0);
     await expect(page.locator('header.header [data-key="c"]')).toHaveText("farbe");
@@ -69,7 +69,7 @@ test.describe("help overlay", () => {
     await expect(overlay).toHaveAttribute("aria-modal", "true");
     await expect(overlay.locator('[data-testid="help-role"] .chip')).toHaveText(["MASTER", "AGENT", "WORKER", "EXPLORE", "PLAN", "TASK"]);
     const keys = overlay.locator('[data-testid="help-keys"]');
-    for (const k of ["a", "z", "1", "m", "c", "v", "e", "f", "h", "?", "p", "Esc"]) await expect(keys.locator("kbd", { hasText: new RegExp(`^${k.replace("?", "\\?")}$`) })).toHaveCount(1);
+    for (const k of ["a", "z", "1", "m", "c", "v", "e", "f", "h", "?", "p", "y", "Esc"]) await expect(keys.locator("kbd", { hasText: new RegExp(`^${k.replace("?", "\\?")}$`) })).toHaveCount(1);
     for (const status of ["Arbeitet…", "Wartet…", "Fertig", "Fehlgeschlagen"]) await expect(overlay).toContainText(status);
     await expect(overlay.locator(".help-h")).toHaveText(["Rollen und Farben", "Status", "Textstrom", "Bedienung", "Token und Kontingent", "Shortcuts"]);
     await expect(overlay.locator('[data-testid="help-fail"] dt')).toHaveText("✕Fehler");

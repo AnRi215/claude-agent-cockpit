@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { useT } from "../i18n";
+import { isTypingTarget } from "../shortcuts";
 import { useCockpit } from "../store";
 import { PetEngine } from "./engine";
-import { togglePets, usePetsEnabled } from "./prefs";
+import { feedOpen, setFeedOpen, toggleFeed, togglePets, useFeedOpen, usePetsEnabled } from "./prefs";
 
-function PetCanvas({ leaving, onGone }: { leaving: boolean; onGone: () => void }) {
+const closeFeed = () => setFeedOpen(false);
+
+function PetCanvas({ leaving, feeding, onGone }: { leaving: boolean; feeding: boolean; onGone: () => void }) {
   const st = useCockpit();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const engineRef = useRef<PetEngine | null>(null);
@@ -34,27 +37,39 @@ function PetCanvas({ leaving, onGone }: { leaving: boolean; onGone: () => void }
     else engine.cancelLeave();
   }, [leaving]);
 
+  useEffect(() => {
+    engineRef.current?.setFeed(feeding && !leaving, closeFeed);
+  }, [feeding, leaving]);
+
   return <canvas ref={canvasRef} className="pet-canvas" data-testid="pet-canvas" aria-hidden="true" />;
 }
 
 export function Pets() {
   const enabled = usePetsEnabled();
+  const feeding = useFeedOpen();
   const [mounted, setMounted] = useState(enabled);
   if (enabled && !mounted) setMounted(true);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (e.metaKey || e.ctrlKey || e.altKey || e.repeat || target?.closest("select, input, textarea, [contenteditable]")) return;
-      if (e.key.toLowerCase() !== "p") return;
-      togglePets();
+      if (e.key === "Escape") {
+        if (!feedOpen() || e.defaultPrevented) return;
+        setFeedOpen(false);
+        e.preventDefault();
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey || e.repeat || isTypingTarget(e.target)) return;
+      const key = e.key.toLowerCase();
+      if (key === "p") togglePets();
+      else if (key === "y") toggleFeed();
+      else return;
       e.preventDefault();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  return mounted ? <PetCanvas leaving={!enabled} onGone={() => setMounted(false)} /> : null;
+  return mounted ? <PetCanvas leaving={!enabled} feeding={feeding} onGone={() => setMounted(false)} /> : null;
 }
 
 export function PetToggle() {
@@ -63,6 +78,17 @@ export function PetToggle() {
   return (
     <button type="button" className="key" data-key="p" data-testid="pet-toggle" aria-label="Pets" aria-pressed={enabled} aria-keyshortcuts="p" title={t("pets.title")} onClick={togglePets}>
       pets
+    </button>
+  );
+}
+
+/* Toolbar button for "y": opens and closes the bowl, and turns the pets on when they are off. */
+export function FeedToggle() {
+  const t = useT();
+  const open = useFeedOpen();
+  return (
+    <button type="button" className="key" data-key="y" data-testid="feed-toggle" aria-label={t("key.feed")} aria-pressed={open} aria-keyshortcuts="y" title={t("header.keyHint", { label: t("key.feed"), key: "y" })} onClick={toggleFeed}>
+      {t("header.feed")}
     </button>
   );
 }

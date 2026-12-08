@@ -1,7 +1,7 @@
 export const SPRITE_W = 18;
 export const SPRITE_H = 12;
 
-export const PALETTE_CHARS = ".kbdewpyrgncuvt";
+export const PALETTE_CHARS = ".kbdewpyrgncuvto";
 export const BODY_CHARS = "kbd";
 
 export type Grid = readonly string[];
@@ -342,6 +342,7 @@ export function colorsFor(tint: Tint): Record<string, string> {
     c: "#6fe3ff",
     u: "#5a9bff",
     v: "#5dcf7a",
-    t: tint.ink
+    t: tint.ink,
+    o: "#b87514"
   };
 }

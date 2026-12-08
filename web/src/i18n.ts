@@ -53,6 +53,7 @@ const de = {
   "header.colorLight": "Farbe: hell",
   "header.fullscreen": "vollbild",
   "header.fullscreenLabel": "Vollbild",
+  "header.feed": "füttern",
   "header.help": "hilfe",
   "header.helpLabel": "Hilfe",
 
@@ -81,6 +82,7 @@ const de = {
   "key.fullscreen": "Vollbild",
   "key.help": "Diese Hilfe",
   "key.pets": "Pets ein / aus",
+  "key.feed": "Clawds füttern",
   "key.close": "Schließen",
   "key.row": "Reihe blättern",
   "key.pageKeys": "Bild ↑↓",
@@ -286,6 +288,7 @@ const en: Dict = {
   "header.colorLight": "Color: light",
   "header.fullscreen": "fullscreen",
   "header.fullscreenLabel": "Fullscreen",
+  "header.feed": "feed",
   "header.help": "help",
   "header.helpLabel": "Help",
 
@@ -314,6 +317,7 @@ const en: Dict = {
   "key.fullscreen": "Fullscreen",
   "key.help": "This help",
   "key.pets": "Pets on / off",
+  "key.feed": "Feed the Clawds",
   "key.close": "Close",
   "key.row": "Scroll row",
   "key.pageKeys": "PgUp PgDn",

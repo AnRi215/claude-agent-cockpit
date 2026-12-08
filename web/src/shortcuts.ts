@@ -27,6 +27,7 @@ export interface KeyHint {
 
 export const OTHER_KEYS: readonly KeyHint[] = [
   { keys: "p", label: "key.pets" },
+  { keys: "y", label: "key.feed" },
   { keys: "Esc", label: "key.close" },
   { keys: "← →", label: "key.row" },
   { keys: { text: "key.pageKeys" }, label: "key.page" },
