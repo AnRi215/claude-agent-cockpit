@@ -82,6 +82,11 @@ export function HeaderUsage({ usage, quota, offset }: { usage: TokenUsage | unde
             {t("usage.tokens", { n: "0" })}
           </span>
         )}
+        {view?.fiveHour || view?.sevenDay ? (
+          <span className="dot" aria-hidden="true">
+            ·
+          </span>
+        ) : null}
         {view?.fiveHour ? <Bar id="5h" label={t("quota.fiveHour")} name={t("quota.fiveHourName")} w={view.fiveHour} now={now} stale={view.stale} staleText={staleText} /> : null}
         {view?.sevenDay ? <Bar id="7d" label={t("quota.sevenDay")} name={t("quota.sevenDayName")} w={view.sevenDay} now={now} stale={view.stale} staleText={staleText} /> : null}
         {view?.stale ? (
