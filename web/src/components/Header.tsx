@@ -1,5 +1,6 @@
 import type { SessionSummary } from "../../../shared/protocol";
 import { agoText, formatClock, relativeTime } from "../format";
+import { blurAfterPointer } from "../inputModality";
 import { useLang, useT, type Lang } from "../i18n";
 import type { ColorMode } from "../theme";
 import { useTick } from "../ticker";
@@ -83,7 +84,7 @@ export function Header({ sessions, allSessions, projectKey, manualKey, effective
       <Sep />
       <nav className="crumbs" aria-label={t("header.selection")}>
         <label className="field">
-          <select aria-label={t("header.project")} name="project" autoComplete="off" value={projectKey ?? ""} onChange={(e) => onProject(e.target.value || null)}>
+          <select aria-label={t("header.project")} name="project" autoComplete="off" value={projectKey ?? ""} onChange={(e) => { onProject(e.target.value || null); blurAfterPointer(e.target); }}>
             <option value="">{t("header.allProjects")}</option>
             {[...projects.entries()].map(([key, name]) => (
               <option key={key} value={key}>
@@ -96,7 +97,7 @@ export function Header({ sessions, allSessions, projectKey, manualKey, effective
           ›
         </span>
         <label className="field field-session">
-          <select aria-label={t("header.session")} name="session" title={sessionHint} autoComplete="off" value={sessionValue} onChange={(e) => onSession(e.target.value || null)}>
+          <select aria-label={t("header.session")} name="session" title={sessionHint} autoComplete="off" value={sessionValue} onChange={(e) => { onSession(e.target.value || null); blurAfterPointer(e.target); }}>
             <option value="">{t("header.auto")}</option>
             {sessions.map((s) => (
               <option key={s.key} value={s.key}>

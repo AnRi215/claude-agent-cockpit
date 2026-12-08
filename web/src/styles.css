@@ -100,6 +100,11 @@ button:disabled {
   outline-offset: 1px;
 }
 
+/* Mouse use leaves no ring behind; keyboard navigation (data-input="keyboard") keeps it. */
+html[data-input="pointer"] :focus-visible {
+  outline: none;
+}
+
 .sr-only {
   position: absolute;
   width: 1px;
