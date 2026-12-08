@@ -21,6 +21,7 @@ function listFiles(rel: string): string[] {
   return out;
 }
 
+const buildTimeOnly = new Set(["scripts/third-party-notices.mjs"]);
 const allowedHosts = [/^(?:127\.0\.0\.1|localhost)(?::\d+)?(?::?\$\{.*)?$/, /\.invalid$/, /^0\.0\.0\.0(:\d+)?$/, /^\$\{/];
 
 describe("no external URLs in source", () => {
@@ -28,6 +29,7 @@ describe("no external URLs in source", () => {
     const offenders: string[] = [];
     const urlPattern = /\b(?:https?|wss?):\/\/([^\s"'`<>)\]\/]+)/g;
     for (const file of sourceDirs.flatMap(listFiles)) {
+      if (buildTimeOnly.has(file)) continue;
       const text = read(file);
       for (const match of text.matchAll(urlPattern)) {
         const host = match[1] ?? "";

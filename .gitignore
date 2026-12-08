@@ -13,3 +13,4 @@ playwright-report/
 *.cockpit-backup-*
 tmp/
 privat/
+.claude/
