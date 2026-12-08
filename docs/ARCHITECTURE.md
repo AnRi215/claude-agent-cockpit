@@ -26,13 +26,35 @@ hooks/install-hooks.mjs       Installer ohne Abhängigkeiten
 packaging/lib.mjs             Reine Hilfsfunktionen für Mac- und Windows-Pakete (getestet)
 packaging/launcher.sh         Mac: startet und stoppt den Server (vom Swift-Fenster aufgerufen)
 packaging/mac-app/main.swift  Mac: natives Fenster mit WKWebView
-packaging/win-entry.mjs       Windows: Startpunkt der .exe (Assets entpacken, Server starten, Browser öffnen)
+packaging/win-entry.mjs       Windows: Startpunkt der Server-Exe (Assets entpacken, Server starten; Browser nur ohne COCKPIT_NO_BROWSER)
+packaging/win-app/            Windows: natives Fenster (C#, WinForms + WebView2), bettet die Server-Exe ein
 scripts/package-mac.mjs       npm run package:mac
-scripts/package-win.mjs       npm run package:win (rolldown-Bundle + Node-SEA auf offizieller node.exe)
+scripts/package-win.mjs       npm run package:win (Node-SEA-Server + .NET-Fenster, eine Exe)
 tests/                        vitest (unit, integration, installer, security), Playwright (ui)
 ```
 
 Imports im Server mit `.js`-Endung (NodeNext). `shared/protocol.ts` wird von Server (`../../shared/protocol.js`) und Web importiert.
+
+## Windows-App (`packaging/win-app/`)
+
+`dist/win/Agent-Cockpit-win-x64.exe` ist eine .NET-11-Single-File-Anwendung (self-contained, win-x64, GUI-Subsystem) mit WinForms und dem WebView2-SDK. Sie wird auf macOS oder Windows mit `npm run package:win` gebaut:
+
+1. Server wie bisher: rolldown-Bundle von `win-entry.mjs` plus Weboberfläche als Node-SEA auf der offiziellen `node.exe` (SHA-256 geprüft), Icon und Versionsinfo per resedit → `agent-cockpit-server.exe` (Konsolen-Subsystem).
+2. Diese Exe wird mit gzip gepackt und als eingebettete Ressource `server.exe.gz` in `AgentCockpit.dll` übernommen; SHA-256 und Größe stehen als `AssemblyMetadata` in der Assembly.
+3. Icon, Versionsinfo und `app.manifest` schreibt das Skript als `.res`-Datei (`Win32Resource`); das SDK kopiert sie auch beim Bau auf macOS in den App-Host.
+4. `dotnet publish` mit `RestoreLockedMode` (`packages.lock.json`, `nuget.config` nur nuget.org, `global.json` SDK 11.0.1xx), `Deterministic`, `PathMap` auf `/_/`, `DebugType none`, ohne SourceLink und Commit-Hash.
+5. `verifyApp()` prüft PE-Kopf (x64, GUI), Icon, Manifest, Versionsinfo, dass die eingebettete Payload genau die geprüfte Server-Exe ist, und durchsucht die Exe, alle entpackten Bundle-Einträge, die Server-Exe und den SEA-Blob nach dem Repo-Pfad, dem Home-Verzeichnis und `/Users/` (UTF-8 und UTF-16). Ein Treffer bricht den Bau ab. Zwei saubere Bauten auf demselben Rechner ergeben byte-gleiche Exes.
+
+Laufzeit (`Program.cs`, `MainForm.cs`, `ServerHost.cs`):
+
+- Einzelinstanz über den Mutex `Local\AgentCockpit.SingleInstance`; ein zweiter Start sendet die registrierte Nachricht `AgentCockpit.Activate` an alle Fenster und beendet sich, das erste Fenster stellt sich wieder her und holt sich den Vordergrund.
+- Antwortet `GET http://127.0.0.1:<port>/api/health` mit `{ok:true}`, wird dieser Server benutzt und beim Schließen nicht beendet. Sonst prüft die App, ob der Port frei ist (belegt → Meldung „Port belegt“).
+- Die Server-Exe liegt in `%LOCALAPPDATA%\Agent Cockpit\bin\<version>\agent-cockpit-server.exe`; vor jeder Benutzung werden Größe und SHA-256 geprüft, bei Abweichung wird neu entpackt (temporäre Datei, dann umbenennen). Alte Versionsordner werden nach erfolgreichem Start gelöscht.
+- Start mit `CreateNoWindow`, umgeleiteter Ein- und Ausgabe (letzte Zeilen für Fehlermeldungen), `COCKPIT_NO_BROWSER=1`, `COCKPIT_PORT`, `COCKPIT_APP_DIR`. Der Prozess kommt in ein Job-Objekt mit `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`: beim Schließen des Fensters (und wenn die App abstürzt oder hart beendet wird) endet der Server mit. Die Server-Exe behält das Konsolen-Subsystem: `CreateNoWindow` reicht gegen ein sichtbares Fenster, Kindprozesse erben die unsichtbare Konsole, und von Hand gestartet zeigt sie weiter ihre Statuszeilen.
+- Fehler als Dialog (deutsch oder englisch nach UI-Sprache): WebView2 Runtime fehlt (mit Link zur Download-Seite), Port belegt, Server startet nicht (letzte Zeilen aus `cockpit.log`, Knöpfe „Erneut versuchen“, „Log öffnen“, „Schließen“), Server unerwartet beendet, Seite nicht ladbar.
+- Fenster: Titel „Agent Cockpit“, Icon, Mindestgröße 720 × 480 (DPI-skaliert), Größe, Position, Maximiert und Zoom in `%LOCALAPPDATA%\Agent Cockpit\window.json`. Titelleiste: vor dem Laden nach Systemeinstellung hell/dunkel, danach Farbe aus `<meta name="theme-color">` (per Skript beobachtet) als Beschriftungsfarbe (Windows 11) und Dunkelmodus nach Helligkeit wie in der Mac-App.
+- WebView2: Benutzerdaten in `%LOCALAPPDATA%\Agent Cockpit\WebView2`, nur Ziele auf `http://127.0.0.1:<port>` (oder `localhost`), `about:` und `blob:`; Links nach außen (http, https, mailto) öffnet der Standardbrowser, neue Fenster ebenso. Browser-Tastenkürzel, DevTools, Statusleiste, Autofill und Wischgesten sind aus, das Kontextmenü enthält nur Bearbeiten-Einträge (Debug-Build: alles an). Die App selbst belegt F5/Strg+R (neu laden bzw. Server neu starten), Strg+Plus/Minus/0 (Zoom in den Stufen der Mac-App) und F11 (Vollbild). Die Fullscreen-API der Seite (Taste `f`) schaltet das Fenster randlos auf Bildschirmgröße, Esc beendet es.
+- Protokoll der App (ohne URLs und Inhalte) in `%LOCALAPPDATA%\Agent Cockpit\host.log`. `COCKPIT_SELFTEST=1` nutzt ein eigenes WebView2-Profil, speichert keine Fenstergröße, prüft Seite, `/api/sessions`, SSE, externen Link und Vollbild und schreibt `probe …` ins Protokoll; mit `COCKPIT_SELFTEST_EXIT=1` schließt sich die App danach.
 
 ## Konfiguration (Umgebungsvariablen)
 

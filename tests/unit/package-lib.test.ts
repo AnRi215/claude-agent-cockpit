@@ -1,10 +1,12 @@
+import { deflateRawSync, inflateRawSync } from "node:zlib";
 import { describe, it, expect } from "vitest";
 // @ts-expect-error plain mjs helper
 import {
   archName, assertNodeVersion, dmgCommands, dmgName, entitlementKeys, entitlementsPlist, foreignDylibs, identityAvailable, infoPlist, resolveIdentity,
   isMachO, nodeMajor, notarizeCommand, notaryLogCommand, packagingOptions, parseNotaryResult, releaseSteps, signCommands, signOrder,
   stapleCommands, swiftcCommand, swiftTarget, zipCommand, zipName,
-  expectedSha256, icoFromPngs, nodeWinDist, seaConfig, webAssetKeys, winArchName, winExeName, winVersionParts
+  expectedSha256, icoFromPngs, nodeWinDist, seaConfig, webAssetKeys, winArchName, winExeName, winVersionParts,
+  BUNDLE_SIGNATURE, WIN_APP_COPYRIGHT, WIN_SERVER_EXE, bundleEntryData, dotnetEnv, dotnetPublishArgs, findLeaks, leakNeedles, parseBundle, peInfo, winResFile
 } from "../../packaging/lib.mjs";
 
 describe("mac packaging helpers", () => {
@@ -224,5 +226,108 @@ describe("windows packaging helpers", () => {
   it("disables the experimental warning and code cache in the sea config", () => {
     const c = seaConfig({ main: "m.cjs", output: "o.exe", executable: "node.exe", assets: { a: "b" } });
     expect(c).toMatchObject({ main: "m.cjs", output: "o.exe", executable: "node.exe", disableExperimentalSEAWarning: true, useCodeCache: false, useSnapshot: false, assets: { a: "b" } });
+  });
+});
+
+function fakePe({ machine = 0x8664, subsystem = 2, magic = 0x20b } = {}) {
+  const b = Buffer.alloc(0x200);
+  b.writeUInt16LE(0x5a4d, 0);
+  b.writeUInt32LE(0x80, 0x3c);
+  b.writeUInt32LE(0x00004550, 0x80);
+  b.writeUInt16LE(machine, 0x84);
+  b.writeUInt16LE(magic, 0x98);
+  b.writeUInt16LE(subsystem, 0x98 + 68);
+  return b;
+}
+
+function str7(s: string) {
+  const bytes = Buffer.from(s, "utf8");
+  return Buffer.concat([Buffer.from([bytes.length]), bytes]);
+}
+
+function i64(n: number) {
+  const b = Buffer.alloc(8);
+  b.writeBigInt64LE(BigInt(n));
+  return b;
+}
+
+function fakeBundle(files: { path: string; data: Buffer; compress?: boolean }[]) {
+  const host = Buffer.concat([Buffer.from("MZ host "), Buffer.alloc(8), BUNDLE_SIGNATURE, Buffer.from(" tail")]);
+  const blobs: Buffer[] = [];
+  const entries: Buffer[] = [];
+  let offset = host.length;
+  for (const f of files) {
+    const stored = f.compress ? deflateRawSync(f.data) : f.data;
+    entries.push(Buffer.concat([i64(offset), i64(f.data.length), i64(f.compress ? stored.length : 0), Buffer.from([1]), str7(f.path)]));
+    blobs.push(stored);
+    offset += stored.length;
+  }
+  const head = Buffer.alloc(12);
+  head.writeUInt32LE(6, 0);
+  head.writeUInt32LE(0, 4);
+  head.writeInt32LE(files.length, 8);
+  const manifest = Buffer.concat([head, str7("bundle-id"), Buffer.alloc(40), ...entries]);
+  const out = Buffer.concat([host, ...blobs, manifest]);
+  out.writeBigInt64LE(BigInt(offset), 8);
+  return out;
+}
+
+describe("windows webview2 host build", () => {
+  it("reads machine and subsystem from a PE header", () => {
+    expect(peInfo(fakePe())).toEqual({ machine: 0x8664, pe32plus: true, subsystem: 2 });
+    expect(peInfo(fakePe({ subsystem: 3, magic: 0x10b })).subsystem).toBe(3);
+    expect(() => peInfo(Buffer.alloc(100))).toThrow(/MZ/);
+  });
+
+  it("parses a .NET single-file bundle and inflates compressed entries", () => {
+    const dll = Buffer.from("managed assembly ".repeat(50));
+    const bin = fakeBundle([{ path: "App.dll", data: dll, compress: true }, { path: "app.runtimeconfig.json", data: Buffer.from("{}") }]);
+    const bundle = parseBundle(bin);
+    expect(bundle).toMatchObject({ major: 6, id: "bundle-id" });
+    expect(bundle.files.map((f: { path: string }) => f.path)).toEqual(["App.dll", "app.runtimeconfig.json"]);
+    expect(bundleEntryData(bin, bundle.files[0], inflateRawSync)).toEqual(dll);
+    expect(bundleEntryData(bin, bundle.files[1], inflateRawSync).toString()).toBe("{}");
+    expect(() => parseBundle(Buffer.from("no bundle here"))).toThrow();
+  });
+
+  it("finds local paths in utf-8 and utf-16 data", () => {
+    const needles = leakNeedles("/srv/dev/repo", "/srv/dev");
+    expect(needles).toEqual(["/srv/dev/repo", "/Users/", "/srv/dev", "\\srv\\dev\\repo"]);
+    expect(findLeaks(Buffer.from("x /srv/dev/repo/a.cs y"), needles)).toEqual(["/srv/dev/repo", "/srv/dev"]);
+    expect(findLeaks(Buffer.from("C:/" + "Users/", "utf16le"), needles)).toEqual(["/Users/"]);
+    expect(findLeaks(Buffer.from("/_/MainForm.cs"), needles)).toEqual([]);
+  });
+
+  it("writes a .res file with an empty header record and dword alignment", () => {
+    const res = winResFile([{ type: 16, id: 1, lang: 1033, bin: Uint8Array.from([1, 2, 3]) }, { type: 24, id: 1, lang: 1033, bin: Buffer.from("<a/>") }]);
+    expect(res.readUInt32LE(0)).toBe(0);
+    expect(res.readUInt32LE(4)).toBe(32);
+    const first = 32;
+    expect(res.readUInt32LE(first)).toBe(3);
+    expect(res.readUInt32LE(first + 4)).toBe(32);
+    expect(res.readUInt16LE(first + 8)).toBe(0xffff);
+    expect(res.readUInt16LE(first + 10)).toBe(16);
+    expect(res.readUInt16LE(first + 14)).toBe(1);
+    expect(res.readUInt16LE(first + 22)).toBe(1033);
+    const second = first + 32 + 4;
+    expect(res.readUInt32LE(second)).toBe(4);
+    expect(res.readUInt16LE(second + 10)).toBe(24);
+    expect(res.length).toBe(second + 32 + 4);
+  });
+
+  it("publishes a self-contained single-file x64 exe with locked restore", () => {
+    const args = dotnetPublishArgs({ project: "/p/App.csproj", output: "/o", version: "1.1.0" });
+    expect(args.slice(0, 2)).toEqual(["publish", "/p/App.csproj"]);
+    expect(args).toEqual(expect.arrayContaining(["-r", "win-x64", "--self-contained", "true", "-p:PublishSingleFile=true", "-p:RestoreLockedMode=true", "-p:Version=1.1.0"]));
+    expect(() => dotnetPublishArgs({ project: "p", output: "o", version: "1", arch: "arm64" })).toThrow();
+  });
+
+  it("hands payload, checksum, icon, resources and copyright to msbuild via the environment", () => {
+    const env = dotnetEnv({ payload: "/s/server.exe.gz", sha256: "ab", size: 42, icon: "/s/app.ico", res: "/s/app.res" });
+    expect(env).toMatchObject({ CockpitServerPayload: "/s/server.exe.gz", CockpitServerSha256: "ab", CockpitServerSize: "42", CockpitWin32Res: "/s/app.res", DOTNET_CLI_TELEMETRY_OPTOUT: "1" });
+    expect(env.CockpitCopyright).toBe(WIN_APP_COPYRIGHT);
+    expect(WIN_APP_COPYRIGHT).toContain("AGPL-3.0-only");
+    expect(WIN_APP_COPYRIGHT).toContain("WebView2 SDK (BSD-3-Clause)");
+    expect(WIN_SERVER_EXE).toBe("agent-cockpit-server.exe");
   });
 });
