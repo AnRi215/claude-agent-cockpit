@@ -446,6 +446,10 @@ export class PetEngine {
       },
       sprite: (key, grid, tint) => this.sprite(key, grid, tint),
       clip: (ref) => (this.lane && ref && this.laned.has(ref) ? this.lane : null),
+      avoid: () => {
+        const r = document.querySelector<HTMLElement>("header.header")?.getBoundingClientRect();
+        return r && r.height > 0 ? { left: r.left, top: r.top, width: r.width, height: r.height } : null;
+      },
       closed: () => this.feedClosed?.()
     };
   }
@@ -1460,7 +1464,11 @@ export class PetEngine {
     const top = y - a.h - a.lift;
     this.feed?.paintOver(ctx, a, x, y);
     if (fed) {
-      if (a.flash > 0 && !a.gesture) this.effect(ctx, "bang", a.tint, x - s, top - 11 * (s / 2), Math.min(1, a.flash / 250), s);
+      if (a.flash > 0 && !a.gesture && this.feed) {
+        this.feed.guard(ctx);
+        this.effect(ctx, "bang", a.tint, x - s, top - 11 * (s / 2), Math.min(1, a.flash / 250), s);
+        ctx.restore();
+      }
       return;
     }
     const t = a.animT;

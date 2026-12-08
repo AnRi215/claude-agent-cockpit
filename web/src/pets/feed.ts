@@ -268,6 +268,7 @@ export interface FeedHost {
   release(a: FeedPet, settle: boolean): void;
   sprite(key: string, grid: Grid, tint: Tint): CanvasImageSource & { width: number; height: number };
   clip(ref: string | null): { left: number; right: number } | null;
+  avoid(): Box | null;
   closed(): void;
 }
 
@@ -1353,10 +1354,32 @@ export class Feeder {
     return { body: BOWL_TINT_BODY, ink: this.host.ink() };
   }
 
+  /* Keeps everything drawn after this call out of the header; the caller restores the context. */
+  guard(ctx: CanvasRenderingContext2D): void {
+    ctx.save();
+    const r = this.host.avoid();
+    if (!r) return;
+    const { w, h } = this.host.view();
+    ctx.beginPath();
+    ctx.rect(0, 0, w, h);
+    ctx.rect(r.left, r.top, r.width, r.height);
+    ctx.clip("evenodd");
+  }
+
   /* The bowl, under the Clawds. */
   paintBehind(ctx: CanvasRenderingContext2D): void {
     const b = this.bowl;
     if (!this.placed) return;
+    this.guard(ctx);
+    try {
+      this.paintBowl(ctx);
+    } finally {
+      ctx.restore();
+    }
+  }
+
+  private paintBowl(ctx: CanvasRenderingContext2D): void {
+    const b = this.bowl;
     const still = this.host.still();
     const now = this.clock;
     const opened = now - b.openedAt;
@@ -1431,6 +1454,15 @@ export class Feeder {
   paintOver(ctx: CanvasRenderingContext2D, a: FeedPet, x: number, y: number): void {
     const f = this.fed.get(a.id);
     if (!f) return;
+    this.guard(ctx);
+    try {
+      this.paintPips(ctx, a, f, x, y);
+    } finally {
+      ctx.restore();
+    }
+  }
+
+  private paintPips(ctx: CanvasRenderingContext2D, a: FeedPet, f: Fed, x: number, y: number): void {
     const s = a.scale;
     const t = this.clock - f.since;
     if (!this.host.still() && (f.phase === "catch" || (f.phase === "chomp" && t < SWALLOW_MS))) {
@@ -1443,7 +1475,7 @@ export class Feeder {
       const img = this.image("token:0", TOKEN[0] ?? [], this.bowlTint());
       ctx.drawImage(img, cx - (TOKEN_W / 2) * sc, cy - (TOKEN_H / 2) * sc, TOKEN_W * sc, TOKEN_H * sc);
     }
-    if (this.host.still() && f.phase === "full" && t >= STILL_EAT_MS) this.effect(ctx, "heart", a.tint, x + 5 * s, y - a.h - 2 * s, s, 1);
+    if (this.host.still() && f.phase === "full" && t >= STILL_EAT_MS) this.effect(ctx, "heart", a.tint, x + 5 * s, Math.max(y - a.h - 2 * s, this.clear() + 1), s, 1);
     let alpha = 1;
     if (f.phase === "idle" || f.phase === "back") return;
     if (f.phase === "done" || !this.isOpen) {
@@ -1456,8 +1488,13 @@ export class Feeder {
       alpha *= 1 - 0.7 * (1 - Math.abs(2 * u - 1));
     }
     const width = (2 * TOKENS_TO_FULL + PIPS.gap * (TOKENS_TO_FULL - 1)) * s;
-    const left = x - width / 2;
-    const top = y - a.h - a.lift - PIPS.above * s;
+    let left = x - width / 2;
+    let top = y - a.h - a.lift - PIPS.above * s;
+    /* No room above (a Clawd right under the header): park the pips beside the head, on the side away from the bowl. */
+    if (top < this.clear() + 1) {
+      left = x - a.facing * (a.w / 2 + 3 * s) - (a.facing > 0 ? width : 0);
+      top = Math.max(this.clear() + 1, y - a.h * 0.75 - a.lift);
+    }
     for (let i = 0; i < TOKENS_TO_FULL; i += 1) {
       const on = i < f.eaten;
       const pop = !this.host.still() && on && i === f.eaten - 1 && this.clock - f.pipAt < 100 ? s : 0;
@@ -1465,8 +1502,22 @@ export class Feeder {
     }
   }
 
+  private clear(): number {
+    const r = this.host.avoid();
+    return r ? r.top + r.height : -Infinity;
+  }
+
   /* Loose tokens and particles, above everything. */
   paintFront(ctx: CanvasRenderingContext2D): void {
+    this.guard(ctx);
+    try {
+      this.paintLoose(ctx);
+    } finally {
+      ctx.restore();
+    }
+  }
+
+  private paintLoose(ctx: CanvasRenderingContext2D): void {
     for (const p of this.particles) {
       const age = (this.clock - p.at) / p.life;
       this.effect(ctx, p.effect, p.tint, p.x, p.y, p.scale, age > 0.7 ? (1 - age) / 0.3 : 1);

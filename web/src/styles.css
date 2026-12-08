@@ -291,6 +291,10 @@ html[data-input="pointer"] :focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
+.header .usage .dot {
+  margin: 0 -0.4ch;
+}
+
 .usage-total {
   color: var(--text);
 }
@@ -2124,6 +2128,11 @@ html.dragging * {
   .key,
   a.key {
     padding: 0 3px;
+  }
+
+  .key::before {
+    margin-right: 0.45ch;
+    padding: 0 0.35ch;
   }
 
   .cnt-active .cnt-word {
