@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { isOurStatusline, statuslineCommand } from "../../hooks/install-hooks.mjs";
 
 const repoRoot = path.resolve(__dirname, "..", "..");
 const script = path.join(repoRoot, "hooks", "install-hooks.mjs");
@@ -329,8 +330,22 @@ describe("port from .env", () => {
 });
 
 describe("statusline mode", () => {
-  const command = (port: number) =>
-    `curl -s -m 1 -X POST -H 'Content-Type: application/json' --data-binary @- 'http://127.0.0.1:${port}/statusline?src=cockpit' || true`;
+  const command = statuslineCommand;
+
+  it("the generated command bypasses proxies and matches only itself", () => {
+    expect(command(4790)).toContain("--noproxy '*'");
+    expect(command(4790)).toContain("'http://127.0.0.1:4790/statusline?src=cockpit'");
+    const ours = isOurStatusline;
+    expect(ours({ type: "command", command: command(4790) })).toBe(true);
+    expect(ours({ type: "command", command: command(65535) })).toBe(true);
+    // Earlier form without --noproxy is still recognised so it gets upgraded.
+    expect(ours({ type: "command", command: command(4790).replace("--noproxy '*' ", "") })).toBe(true);
+    expect(ours({ type: "command", command: command(4790) + "; ~/.claude/my-status.sh" })).toBe(false);
+    expect(ours({ type: "command", command: "~/.claude/my-status.sh && " + command(4790) })).toBe(false);
+    expect(ours({ type: "command", command: command(4790).replace("127.0.0.1", "example.com") })).toBe(false);
+    expect(ours({ type: "command", command: command(70000) })).toBe(false);
+    expect(ours({ type: "command" })).toBe(false);
+  });
 
   it("prints the snippet without --target and writes nothing", () => {
     const before = fs.readdirSync(projectDir);
@@ -408,6 +423,20 @@ describe("statusline mode", () => {
     const data = JSON.parse(fs.readFileSync(file, "utf8"));
     expect(data).toEqual(withHooks);
     expect(stripOurs(data)).toEqual(original);
+  });
+
+  it("treats a composite command containing our URL as foreign (install refuses, uninstall keeps it)", () => {
+    const file = path.join(projectDir, "settings.local.json");
+    const text = JSON.stringify({ statusLine: { type: "command", command: `${command(4790)}; ~/.claude/my-status.sh` } }, null, 2) + "\n";
+    fs.writeFileSync(file, text);
+    const install = run(["--statusline", "--target", file, "--apply"]);
+    expect(install.code).toBe(4);
+    expect(install.err).toContain("fremde Statuszeile");
+    const uninstall = run(["--statusline", "--target", file, "--uninstall", "--apply"]);
+    expect(uninstall.code).toBe(0);
+    expect(uninstall.out).toContain("Nichts zu entfernen");
+    expect(fs.readFileSync(file, "utf8")).toBe(text);
+    expect(backups(file)).toEqual([]);
   });
 
   it("--uninstall leaves a foreign status line alone", () => {

@@ -142,7 +142,7 @@ The hooks post to `http://127.0.0.1:4790/hook` with a 2 s timeout and `onFailure
 
 ## Optional: account quota
 
-The 5-hour and weekly limit bars come from the Claude Code status line. The installer adds a `statusLine` entry that posts the status data to `http://127.0.0.1:4790/statusline?src=cockpit` with `curl` and shows the cockpit's reply as the status line. It never overwrites a status line you already have (exit code 4) and changes nothing without `--apply`; per-project installation is recommended.
+The 5-hour and weekly limit bars come from the Claude Code status line. The installer adds a `statusLine` entry that posts the status data to `http://127.0.0.1:4790/statusline?src=cockpit` with `curl` (bypassing any configured proxy) and shows the cockpit's reply as the status line. It never overwrites a status line you already have (exit code 4) and changes nothing without `--apply`; per-project installation is recommended.
 
 ```sh
 node hooks/install-hooks.mjs --statusline --target path/to/project/.claude/settings.local.json            # dry run with diff

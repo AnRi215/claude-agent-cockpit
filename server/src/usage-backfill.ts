@@ -1,4 +1,4 @@
-import { open } from "node:fs/promises";
+import { open, stat } from "node:fs/promises";
 import type { TokenUsage } from "../../shared/protocol.js";
 import { parseUsageLine, type UsageCounts } from "./transcript-adapter.js";
 
@@ -27,8 +27,8 @@ const yieldLoop = (): Promise<void> => new Promise((resolve) => setImmediate(res
 /**
  * Streams bytes [0, headEnd) of a transcript and sums usage per message id (last line per id wins,
  * same rules as the live path, ids bounded to the last 64). Memory stays bounded (one chunk plus a
- * carry of at most one line). Returns undefined when aborted or when the file was truncated or
- * replaced meanwhile.
+ * carry of at most one line). Returns undefined when aborted or when the file was truncated, removed
+ * or replaced (rename rotation) meanwhile.
  */
 export async function scanHeadUsage(
   path: string,
@@ -103,9 +103,16 @@ export async function scanHeadUsage(
         else if (rest > 0) carry = Buffer.from(buf.subarray(start));
       }
       await yieldLoop();
-      // Truncation or replacement while scanning: give up, the reset logic takes over.
-      const st = await fh.stat();
-      if (st.size < headEnd || st.ino !== first.ino) return undefined;
+      // Truncation or replacement while scanning: give up, the reset logic takes over. stat(path),
+      // not fh.stat(): the open descriptor keeps pointing at the old file after a rename rotation,
+      // so only the path tells whether it still names the file being read.
+      let st;
+      try {
+        st = await stat(path);
+      } catch {
+        return undefined;
+      }
+      if (st.size < headEnd || st.ino !== first.ino || st.dev !== first.dev) return undefined;
     }
     if (isAborted()) return undefined;
     // headEnd is a line boundary, so a leftover carry would be an unterminated last line.

@@ -160,6 +160,52 @@ test.describe("feeding the Clawds", () => {
     await context.close();
   });
 
+  test("closing the bowl during a feed drag does not swallow the next click", async ({ browser }) => {
+    dataDir = makeDataDir("feed-drag-close");
+    server = await startServer(dataDir);
+    run = startStreaming("workflow16", dataDir, 1);
+    await waitForFile(dataDir);
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const page = await context.newPage();
+    const errors = trackPageErrors(page);
+    await page.goto(server.origin);
+    await expect(page.locator(MASTER)).toBeVisible();
+    await expect(page.locator(TILE).first()).toBeVisible({ timeout: 30_000 });
+    const canvas = page.locator(CANVAS);
+    await expect.poll(async () => Number(await canvas.getAttribute("data-visible")), { timeout: 20_000 }).toBeGreaterThan(1);
+    const button = page.locator(FEED);
+    await page.mouse.move(4, 4);
+    await page.keyboard.press("y");
+    await expect(canvas).toHaveAttribute("data-feed", "open");
+    await expect.poll(async () => (await bowl(page))?.state ?? "", { timeout: 5000 }).toBe("rest");
+    const b = await bowl(page);
+    expect(b).not.toBeNull();
+
+    // Synthetic pointer events: no click follows the pointerup, like a touch drag or a release outside the window.
+    const pointer = (type: string, x: number, y: number) =>
+      page.evaluate(
+        ([type, x, y]) => {
+          const target = document.elementFromPoint(x, y) ?? document.body;
+          target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, pointerId: 7, isPrimary: true, button: 0, pointerType: "touch" }));
+        },
+        [type, x, y] as const
+      );
+    await pointer("pointerdown", b?.x ?? 0, b?.heapY ?? 0);
+    await expect(canvas).toHaveAttribute("data-token", "held");
+    await expect(page.locator("html")).toHaveClass(/pet-grabbing/);
+    await page.keyboard.press("y");
+    await expect(button).toHaveAttribute("aria-pressed", "false");
+    await pointer("pointermove", 700, 500);
+    await pointer("pointerup", 700, 500);
+    await expect(page.locator("html")).not.toHaveClass(/pet-grabbing/);
+    await page.waitForTimeout(150);
+
+    await button.click();
+    await expect(button, "the first real click after the drag reaches the button").toHaveAttribute("aria-pressed", "true");
+    expect(errors).toEqual([]);
+    await context.close();
+  });
+
   test("y turns the pets on, with animations off Clawds wait at the bowl and still eat, Esc leaves the help first", async ({ browser }) => {
     dataDir = makeDataDir("feed-still");
     server = await startServer(dataDir);

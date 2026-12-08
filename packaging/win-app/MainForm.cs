@@ -118,7 +118,14 @@ internal sealed class MainForm : Form
     server = new ServerHost(settings);
     server.UnexpectedExit += detail =>
     {
-      if (IsHandleCreated && !closing) BeginInvoke(() => ServerLost(detail));
+      // Raised on a thread-pool thread: the handle can go away between the check and the call.
+      try
+      {
+        if (IsHandleCreated && !closing) BeginInvoke(() => ServerLost(detail));
+      }
+      catch (Exception error) when (error is InvalidOperationException or ObjectDisposedException)
+      {
+      }
     };
     activateMessage = NativeMethods.RegisterWindowMessage(Settings.ActivateMessage);
 
@@ -206,12 +213,42 @@ internal sealed class MainForm : Form
     MinimumSize = new Size(Px(720), Px(480));
   }
 
-  protected override async void OnShown(EventArgs e)
+  protected override void OnShown(EventArgs e)
   {
     base.OnShown(e);
     HostLog.Write("window");
     webViewReady = InitWebViewAsync();
-    await StartAsync();
+    Restart();
+  }
+
+  /* Every start from an event handler goes through here, so no exception reaches an async void method raw. */
+  private async Task StartGuardedAsync()
+  {
+    try
+    {
+      await StartAsync();
+    }
+    catch (Exception error)
+    {
+      HostLog.Write($"start-error {error.GetType().Name}");
+      if (closing) return;
+      starting = false;
+      ShowStatus();
+      if (AskRetry(text.StartFailed, $"{error.GetType().Name}: {error.Message}\n\n{server.FailureDetail()}", true)) await StartGuardedAsync();
+      else Close();
+    }
+  }
+
+  private async void Restart()
+  {
+    try
+    {
+      await StartGuardedAsync();
+    }
+    catch (Exception error)
+    {
+      HostLog.Write($"restart-error {error.GetType().Name}");
+    }
   }
 
   protected override void OnResize(EventArgs e)
@@ -376,6 +413,8 @@ internal sealed class MainForm : Form
       var ready = await (webViewReady ??= InitWebViewAsync());
       var outcome = await result;
       if (closing) return;
+      // Died after the health check, while the web view was still getting ready.
+      if (outcome.Kind == ServerKind.Started && !server.Owned) outcome = new ServerResult(ServerKind.Failed, server.FailureDetail());
       if (!ready)
       {
         Close();
@@ -413,10 +452,11 @@ internal sealed class MainForm : Form
 
   private void ServerLost(string detail)
   {
-    if (closing) return;
+    // Before serverReady the running StartAsync sees the loss itself (server.Owned) and asks.
+    if (closing || starting || !serverReady) return;
     serverReady = false;
     ShowStatus();
-    if (AskRetry(text.ServerStopped, detail, true)) _ = StartAsync();
+    if (AskRetry(text.ServerStopped, detail, true)) Restart();
     else Close();
   }
 
@@ -473,7 +513,8 @@ internal sealed class MainForm : Form
     e.Handled = true;
     var uri = TryUri(e.Uri);
     if (settings.IsCockpit(uri)) core?.Navigate(uri!.AbsoluteUri);
-    else OpenExternal(uri);
+    else if (e.IsUserInitiated) OpenExternal(uri);
+    else HostLog.Write("blocked popup");
   }
 
   private void OpenExternal(Uri? uri)
@@ -515,7 +556,7 @@ internal sealed class MainForm : Form
     HostLog.Write($"load-failed {e.WebErrorStatus}");
     if (closing) return;
     ShowStatus();
-    if (AskRetry(text.LoadFailed, $"{e.WebErrorStatus} (HTTP {e.HttpStatusCode})\n\nLog: {settings.LogFile}", false)) _ = StartAsync();
+    if (AskRetry(text.LoadFailed, $"{e.WebErrorStatus} (HTTP {e.HttpStatusCode})\n\nLog: {settings.LogFile}", false)) Restart();
     else Close();
   }
 
@@ -528,7 +569,7 @@ internal sealed class MainForm : Form
       return;
     }
     if (e.ProcessFailedKind != CoreWebView2ProcessFailedKind.BrowserProcessExited || closing) return;
-    BeginInvoke(async () =>
+    BeginInvoke(() =>
     {
       try
       {
@@ -542,7 +583,7 @@ internal sealed class MainForm : Form
       environment = null;
       webViewReady = null;
       ShowStatus();
-      if (AskRetry(text.LoadFailed, e.ProcessFailedKind.ToString(), false)) await StartAsync();
+      if (AskRetry(text.LoadFailed, e.ProcessFailedKind.ToString(), false)) Restart();
       else Close();
     });
   }

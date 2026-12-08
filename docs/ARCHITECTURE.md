@@ -140,10 +140,10 @@ Quelle ist ausschließlich die Statuszeile von Claude Code (laut offizieller Dok
 Befehl (vom Installer mit `--statusline` eingetragen, braucht kein Node zur Laufzeit):
 
 ```
-curl -s -m 1 -X POST -H 'Content-Type: application/json' --data-binary @- 'http://127.0.0.1:4790/statusline?src=cockpit' || true
+curl -s -m 1 --noproxy '*' -X POST -H 'Content-Type: application/json' --data-binary @- 'http://127.0.0.1:4790/statusline?src=cockpit' || true
 ```
 
-Läuft das Cockpit nicht, druckt der Befehl nichts und endet mit 0. Unter Windows führt Claude Code ihn über Git Bash aus.
+Läuft das Cockpit nicht, druckt der Befehl nichts und endet mit 0. Unter Windows führt Claude Code ihn über Git Bash aus. `--noproxy '*'` ist nötig, weil curl `http_proxy`/`ALL_PROXY` auch für 127.0.0.1 beachtet; ohne die Option gingen die Statuszeilen-Daten (Arbeitsverzeichnis, Transcript-Pfad, Session-ID, Kosten) an einen eingestellten Proxy. Die einfachen Anführungszeichen halten `*` in zsh, bash und Git Bash wörtlich. Als eigene Statuszeile erkennt der Installer nur genau diesen Befehl (beliebiger Port, auch die frühere Form ohne `--noproxy`); ein zusammengesetzter Befehl mit derselben URL gilt als fremd und wird weder überschrieben noch entfernt.
 
 Verarbeitung: Prozent auf 0–100 begrenzt, `resets_at` endlich, > 0 und vor dem Jahr 3000, sonst wird das Fenster verworfen. Gespeichert werden nur `fiveHour`/`sevenDay` (`usedPct`, `resetsAt` in ms) und `receivedAt` (Serverzeit), nur im Speicher, nie im Log. Eine Meldung ohne `rate_limits` ändert das gespeicherte Kontingent nicht; eine Meldung mit `rate_limits` ersetzt es vollständig. Ein Fenster gilt nur bis `resetsAt`, danach fällt es weg (Server beim Senden, Browser bei jeder Sekunde). Im Browser: älter als 15 Minuten (`receivedAt`) = blass mit „Stand: vor …“; ohne Fenster nur die Token-Summe mit Hinweis auf die Einrichtung.
 

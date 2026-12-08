@@ -152,7 +152,7 @@ Globale Installation (`~/.claude/settings.json`) verweigert der Installer, auße
 
 ## Kontingent-Balken aktivieren (optional)
 
-Die Balken für das 5-Stunden- und das Wochenlimit stammen aus der Statuszeile von Claude Code. Der Installer trägt dafür `statusLine` mit einem `curl`-Einzeiler ein, der die Statuszeilen-Daten an `http://127.0.0.1:4790/statusline?src=cockpit` schickt und die Antwort des Cockpits als Statuszeile zeigt. Wie bei den Hooks ändert er ohne `--apply` nichts; empfohlen ist die Installation pro Projekt.
+Die Balken für das 5-Stunden- und das Wochenlimit stammen aus der Statuszeile von Claude Code. Der Installer trägt dafür `statusLine` mit einem `curl`-Einzeiler ein, der die Statuszeilen-Daten an `http://127.0.0.1:4790/statusline?src=cockpit` schickt (an einem eingestellten Proxy vorbei) und die Antwort des Cockpits als Statuszeile zeigt. Wie bei den Hooks ändert er ohne `--apply` nichts; empfohlen ist die Installation pro Projekt.
 
 ```sh
 node hooks/install-hooks.mjs --statusline                                                                         # nur Snippet zeigen
