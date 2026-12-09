@@ -12,6 +12,7 @@ export default defineConfig({
   outputDir: "test-results",
   use: {
     browserName: "chromium",
+    channel: "chromium",
     headless: true,
     locale: "de-DE",
     colorScheme: "dark"

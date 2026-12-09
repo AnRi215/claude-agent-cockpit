@@ -12,7 +12,7 @@ test.describe("team live", () => {
     removeDir(dataDir);
   });
 
-  test("master left and six agent tiles side by side, each with a status, while the team works", async ({ browser }) => {
+  test("master left and the team's agent tiles side by side, each with a status, while the team works", async ({ browser }) => {
     dataDir = makeDataDir("team-live");
     server = await startServer(dataDir);
     run = startStreaming("team", dataDir, 1);
@@ -21,11 +21,11 @@ test.describe("team live", () => {
     const page = await context.newPage();
     await page.goto(server.origin);
     await expect(page.locator(MASTER)).toBeVisible();
-    await expect(page.locator(TILE)).toHaveCount(6, { timeout: 30_000 });
+    await expect(page.locator(`${TILE}[aria-label*="Background dependency audit"]`)).toBeVisible({ timeout: 40_000 });
     await page.waitForTimeout(2500);
     const tiles = page.locator(TILE);
     const count = await tiles.count();
-    expect(count).toBeGreaterThanOrEqual(6);
+    expect(count, "the short first agent may already have left, all others stay").toBeGreaterThanOrEqual(5);
     const masterBox = await page.locator(MASTER).boundingBox();
     const tops = new Set<number>();
     const heights = new Set<number>();

@@ -2112,6 +2112,14 @@ html.dragging * {
     gap: 1ch;
   }
 
+  .field select {
+    padding: 1px 16px 1px 4px;
+  }
+
+  .field::after {
+    right: 3px;
+  }
+
   .quota-bar {
     width: 30px;
   }
