@@ -85,7 +85,7 @@ async function main() {
     if (!healthy) throw new Error("Container nicht gesund");
 
     const { chromium } = await import("@playwright/test");
-    browser = await chromium.launch();
+    browser = await chromium.launch({ channel: "chromium" });
     const context = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
     const page = await context.newPage();
     const requests = [];

@@ -7,7 +7,7 @@ process.env.PLAYWRIGHT_BROWSERS_PATH ??= "0";
 
 export async function renderPngs(targets) {
   const { chromium } = await import("@playwright/test");
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({ channel: "chromium" });
   try {
     for (const [size, file] of targets) {
       mkdirSync(dirname(file), { recursive: true });
